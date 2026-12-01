@@ -1,7 +1,7 @@
 # LearnOn project context
 
-Source baseline: `27cf82e`, updated on 2026-12-02 for the Supabase Postgres
-migration in this working tree. The backend tests and live Supabase API checks
+Source baseline: `7d02b7a`, updated on 2026-12-02 for the school demonstration MVP
+on `feat/mvp-learning-flow`. See [implementation contract](MVP_IMPLEMENTATION.md) and [demo guide](DEMO.md). The backend tests and live Supabase API checks
 were executed during migration; see [database operations](SUPABASE.md) for
 verification details. This guide describes current behavior, not a roadmap.
 
@@ -18,7 +18,7 @@ The user selected **LearnOn** for this workspace's Supabase operations.
 | Dashboard | https://supabase.com/dashboard/project/adqarmjohxhpzcmtfubn |
 
 On 2026-12-02, the connected Supabase tools reported `ACTIVE_HEALTHY`. The
-application's nine tables were created in the private `learnon` schema with RLS
+application's ten tables were created in the private `learnon` schema with RLS
 and a dedicated backend role. The user requested an empty database; no MySQL
 data was copied. Recheck the live state before database work. With multiple
 accounts connected, use the account that lists this exact project and pass its
@@ -41,12 +41,12 @@ LearnOn is a learning platform with learner and teacher modes on the same
 account. Registration creates a learner; signed-in users can change modes.
 Teachers create and publish courses, enroll existing learners, upload learning
 materials, author quizzes, and view course progress. Learners browse published
-courses, enroll, read materials, report lesson progress, and take quizzes.
+courses, enroll, read materials, mark lessons complete, and take quizzes.
 
 Implemented materials are plain text, HTTP(S) links, and database-stored PDFs.
 Quizzes are multiple choice with a shared due timestamp and one attempt per
-learner. There is no separate Lesson entity: lesson completion is a manually
-entered course-level count, independent of the number of uploaded modules.
+learner. Each CourseModule is a lesson; ModuleCompletion persists per-learner completion.
+Progress totals derive from modules and submitted/due quiz attempts.
 
 ## Architecture
 
@@ -94,11 +94,12 @@ Java paths below are relative to `src/main/java/com/it342g02/learnon/`.
 | `service/EnrollmentService.java` | Self-enrollment, teacher enrollment, roster access and cancellation |
 | `service/ModuleService.java` | Material validation, course access, PDF storage and retrieval |
 | `service/QuizService.java` | Quiz validation, answer visibility, attempts, answer replacement and grading |
-| `service/ProgressService.java` | Manual lesson records and computed lesson/quiz progress views |
+| `service/ProgressService.java` | Bulk module completion and quiz progress views; legacy manual writes retired |
 | `entity/` | Nine JPA entities and `ModuleType` enum |
 | `repository/` | Seven JPA repositories; questions and answers persist through their parents |
 | `frontend/src/main.jsx` | React root in StrictMode; global CSS import |
-| `frontend/src/App.jsx` | Session, registration/login, role switch, dashboards, course CRUD, roster and progress forms |
+| `frontend/src/App.jsx` | Session, registration/login, role switch, routing and dashboard shell |
+| `frontend/src/TeacherDashboard.jsx`, `LearnerDashboard.jsx` | Dedicated dashboards, course workspace and learner flow |
 | `frontend/src/LearningContent.jsx` | Module/quiz authoring and viewing, quiz attempt UI, autosave and result refresh |
 | `frontend/src/api.js` | Fetch wrapper, cookies, optional CSRF header, JSON responses and status-bearing errors |
 | `frontend/src/styles.css` | Global styles, learner/teacher layouts, responsive rules, reduced-motion rule |
@@ -123,9 +124,10 @@ All entity IDs are generated `Long` values. Most relationships use lazy loading.
 | `Enrollment` / `enrollments` | User, course, enrolled timestamp | Unique `(user_id, course_id)` |
 | `Progress` / `progress` | User, course, manual lesson counts, stored lesson percentage, updated timestamp | Unique `(user_id, course_id)` |
 | `CourseModule` / `course_modules` | Course, title, type, content, filename, PDF bytes, created timestamp | `TEXT`, `LINK`, or `PDF`; PDF column is `bytea` |
+| `ModuleCompletion` / `module_completions` | User, module, completed timestamp | Unique `(user_id, module_id)`; module deletion cascades |
 | `Quiz` / `quizzes` | Course, title, due timestamp, created timestamp, questions | Questions cascade with orphan removal |
 | `QuizQuestion` / `quiz_questions` | Quiz, prompt, four choice strings, correct choice | Choice indexes are 1 through 4 |
-| `QuizAttempt` / `quiz_attempts` | Quiz, learner, started/graded timestamps, score, total questions, answers | Unique `(quiz_id, learner_id)`; answers cascade with orphan removal |
+| `QuizAttempt` / `quiz_attempts` | Quiz, learner, started/submitted/graded timestamps, score, total questions, answers | Unique `(quiz_id, learner_id)`; answers cascade with orphan removal |
 | `QuizAnswer` / `quiz_answers` | Attempt, question, selected choice | Unique `(attempt_id, question_id)` |
 
 User, course, enrollment, and manual progress timestamps use `LocalDateTime`.
@@ -175,7 +177,9 @@ can enroll learner accounts into their own unpublished courses.
   is rejected. Teacher enrollment by email requires an existing account.
 - Course deletion is blocked while modules, quizzes, enrollments, or manual
   progress records exist.
-- Cancellation deletes the enrollment and its manual progress record. It does
+- Archiving unpublishes a course and blocks learning/content/enrollment mutations. Enrolled
+  learners retain read access. Restoring leaves the course as a draft.
+- Cancellation deletes the enrollment, module completions and manual progress record. It does
   not delete quiz attempts. Re-enrolling therefore does not reset an attempt;
   its unique learner/quiz constraint still applies.
 - Legacy courses without an owner cannot pass teacher ownership checks.
@@ -190,7 +194,8 @@ can enroll learner accounts into their own unpublished courses.
   disposition. API list responses contain metadata, not file bytes.
 - Updating an existing PDF can retain its file if no replacement is supplied.
   Switching to text or link clears the stored PDF fields.
-- Modules are listed by creation time; there is no explicit ordering editor.
+- Modules are listed by explicit position, then ID. Owner-only reordering validates a complete
+  permutation. New modules append; completion is idempotent and learner/enrollment checked.
 
 ### Quiz attempts and grading
 
@@ -201,8 +206,9 @@ can enroll learner accounts into their own unpublished courses.
   Deletion is blocked by any attempt; an expired quiz with no attempts can
   still be deleted.
 - Starting an attempt after the deadline returns 410; starting a second one
-  returns 409. There is no separate final-submit operation or per-user timer.
-- Saving replaces the entire answer collection. Clients must send all current
+  returns 409. Final submission atomically saves answers and locks further editing;
+  repeated submission returns the existing result. Scores remain hidden until the due time.
+- Saving reconciles the entire answer snapshot in place. Clients must send all current
   selections, not just the changed question. Duplicate/foreign question IDs
   and out-of-range choices are rejected.
 - The frontend debounces answer saves by 500 ms and tracks pending, saving,
@@ -226,24 +232,24 @@ completionPercentage = totalUnits == 0 ? 0
     : 100 * (completedLessons + completedQuizzes) / totalUnits
 ```
 
-`totalLessons` and `completedLessons` are entered by the learner, with
-`0 <= completedLessons <= totalLessons`. They are not inferred from modules.
-`totalQuizzes` counts every quiz in the course. `completedQuizzes` counts
-attempts whose quiz deadline has passed, regardless of score, answered count,
-or whether the scheduler has persisted grading yet. The persisted `Progress`
-percentage covers lessons only; the API's `ProgressView` computes the combined
-percentage. Adding a quiz can therefore lower the displayed percentage.
+`totalLessons` counts modules and `completedLessons` counts their completion records.
+`totalQuizzes` counts every quiz in the course. `completedQuizzes` counts submitted
+attempts or attempts whose deadline has passed, regardless of score. Adding content
+can lower the percentage. Legacy manual Progress rows remain in the database but
+no longer drive totals; PUT /api/progress returns 410. Progress views include the
+first incomplete module as `nextModuleId`/`nextModuleTitle`. Bulk outline queries
+avoid loading PDF bytes for dashboards.
 
 ## Frontend flows and conventions
 
 `App.jsx` owns session and dashboard state. Learner dashboard loading requests
 published courses, own enrollments, and own progress concurrently. Teacher
-loading gets owned courses, then enrollment/progress lists for each course.
+loading gets owned courses; learner/results details load only in the course workspace.
 Successful dashboard mutations increment a refresh counter and reload data.
 
 Learner course links use `#/courses/{numericId}`; `#` returns to the course
 list. The app listens for hash changes and derives selected course data from
-the loaded dashboard. Teacher management is rendered inline in course cards.
+the loaded dashboard. Teachers open a dedicated `#/teacher/courses/{id}` workspace with a learner preview.
 There are no dedicated server routes for individual frontend screens.
 
 `LearningContent.jsx` loads modules and quizzes together. Learner lessons use
@@ -251,7 +257,7 @@ expandable sections; links and PDFs open in a new tab. Teachers get module and
 quiz forms. Quiz deadline timers notify the parent to refresh progress; quiz
 results use the separate attempt refresh action.
 
-UI components are mostly colocated in the two large JSX files. State uses
+Dashboard, editor, quiz and module components are split into focused JSX files. State uses
 hooks and props. There is no local-storage account cache. CSS uses shared color
 variables, responsive rules at 900/700/390 pixels, focus styling, and a
 reduced-motion rule. No explicit browser-support policy is checked in.
@@ -267,10 +273,10 @@ exact status codes and the README for additional request examples.
 | Courses | `GET, POST /courses`; `GET /courses/owned`; `GET /courses/published`; `GET, PUT, DELETE /courses/{id}` | Course JSON: title, description, published; teacher mutations require ownership |
 | Teacher enrollment | `POST /courses/{courseId}/learners?email=...` | Existing learner email; owning teacher |
 | Enrollments | `POST /enrollments?userId=...&courseId=...`; `GET /enrollments/user/{userId}`; `GET /enrollments/course/{courseId}`; `DELETE /enrollments/{id}` | Self learner or owning teacher as appropriate |
-| Progress | `PUT /progress?userId=...&courseId=...&completedLessons=...&totalLessons=...`; `GET /progress/user/{userId}`; `GET /progress/course/{courseId}`; `GET /progress/user/{userId}/course/{courseId}` | Learner writes own counts; teacher reads owned-course progress |
+| Progress | `PUT /progress?userId=...&courseId=...&completedLessons=...&totalLessons=...`; `GET /progress/user/{userId}`; `GET /progress/course/{courseId}`; `GET /progress/user/{userId}/course/{courseId}` | PUT is retired (410); automatic counts; teacher reads owned-course progress |
 | Modules | `GET, POST /courses/{courseId}/modules`; `PUT, DELETE /modules/{id}`; `GET /modules/{id}/file` | Writes use multipart title, type, optional content/file; enrolled learner or owner reads |
 | Quizzes | `GET, POST /courses/{courseId}/quizzes`; `GET, PUT, DELETE /quizzes/{id}` | JSON title, dueAt, questions: prompt, choices array, correctChoice |
-| Attempts | `POST, GET, PUT /quizzes/{id}/attempt` | Own enrolled learner attempt; PUT body is `{ "answers": [{ "questionId": 1, "selectedChoice": 2 }] }` |
+| Attempts | `POST, GET, PUT /quizzes/{id}/attempt`; `POST /quizzes/{id}/attempt/submit` | Own enrolled learner attempt; PUT body is `{ "answers": [{ "questionId": 1, "selectedChoice": 2 }] }` |
 
 Service failures commonly use `ResponseStatusException`; there is no custom
 global error-envelope handler. The frontend reads JSON `message` or `detail`
@@ -352,7 +358,8 @@ mvn -Dtest=AuthenticationFlowTest test
 mvn -Dtest=LearningContentServiceTest test
 ```
 
-The frontend currently has no lint, automated test, or typecheck script.
+Frontend Playwright tests exercise browser behavior with controlled API fixtures.
+Run `npm run test:browser` from frontend. No lint or typecheck script is configured.
 `npm run build` checks bundling; it does not verify browser behavior. For UI
 changes, also exercise the relevant session, role, enrollment, module, or quiz
 flow in the browser. Follow the user's memory-conscious verification rules in
@@ -362,7 +369,7 @@ the root `AGENTS.md`. Documentation-only updates do not need application builds.
 
 - Schema SQL is versioned in `supabase/migrations/`. Hibernate validates it;
   an administrative connection applies changes. The backend role has DML only.
-- No CI workflow, container setup, deployment manifest, seed data, or OpenAPI
+- No CI workflow, container setup, deployment manifest, or OpenAPI
   specification is checked in at this snapshot.
 - The migration started with an empty Supabase database. A later MySQL import
   must handle PDF bytes, timestamp semantics, existing IDs/identity sequences,
@@ -374,11 +381,10 @@ the root `AGENTS.md`. Documentation-only updates do not need application builds.
   password reset and account editing are not exposed by the current UI/API.
 - Enrollment cancellation leaves quiz history intact. A quiz with any attempt
   cannot be deleted, which can also prevent deleting its course.
-- Teacher dashboard loading makes two extra requests per course. Lists are
-  unpaginated. These are relevant areas to inspect if data volume grows.
-- The default tests cover four broad scenarios, plus a real Postgres rerun of
-  the learning-content scenario; they are not a comprehensive security,
-  browser, concurrency, or production-readiness assessment.
+- Lists remain unpaginated. Add pagination before expanding beyond demonstration-sized courses.
+- Backend tests cover authentication, module completion/order/archive, quiz submission/results
+  and opt-in demo seeding. The isolated Postgres suite also validates migrations, grants and
+  real database behavior. These do not constitute a production-readiness assessment.
 
 ## Where to start for a task
 

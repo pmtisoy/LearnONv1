@@ -49,7 +49,7 @@ Security configuration is in `com.it342g02.learnon.config`.
 - PDF files are stored in Supabase Postgres as `bytea` with a 20 MB upload limit.
 - Quizzes have four choices per question and exactly one correct choice.
 - Learners can start one attempt per quiz; answer changes save automatically
-  before the deadline, and scores and correct answers appear after grading.
+  before submission or the deadline, and scores and correct answers appear after grading.
 - Quiz attempts are graded by a scheduled backend task; reads and saves also
   grade due attempts so results are available even if the scheduled task has
   not run yet.
@@ -60,12 +60,15 @@ Security configuration is in `com.it342g02.learnon.config`.
 Quiz questions cannot be edited or deleted after an attempt begins. Modules and
 quizzes are available only to the course owner and enrolled learners.
 
-### Progress scope decision
+### School demonstration flow
 
-Your original diagram connects LessonProgress to Lesson. Since Lesson is outside the four-entity
-scope you selected, this project uses course-level Progress with completed lesson count,
-total lesson count, and completion percentage. Progress can later be changed to reference
-Lesson when that entity is added.
+Teachers use a dedicated course editor to organize lessons, preview the learner view,
+manage enrollments, and review quiz results. Learners mark individual modules complete;
+progress and Continue learning are calculated automatically. Quiz submission locks the
+final answer snapshot; scores and correct answers are released after the deadline.
+Courses can be archived without deleting learner history, then restored as drafts.
+
+See [Demo setup and walkthrough](docs/DEMO.md) for optional sample accounts and content.
 
 ## Requirements
 
@@ -183,6 +186,8 @@ It never runs the test suite against the hosted database.
 ### Courses
 - `POST /api/courses` (teacher; creates a course owned by the signed-in teacher)
 - `GET /api/courses` (published courses for learners; owned courses for teachers)
+- `PUT /api/courses/{id}/archive` with `{ "archived": true }` (false restores a draft)
+- `GET /api/courses/{id}/results` (owner-only learner progress and quiz results)
 - `GET /api/courses/owned` (teacher)
 - `GET /api/courses/published`
 - `GET /api/courses/{id}` (published for learners; owned by teacher)
@@ -191,6 +196,7 @@ It never runs the test suite against the hosted database.
 - `POST /api/courses/{courseId}/learners?email=learner@example.com` (teacher)
 
 ### Course modules
+- `PUT /api/courses/{courseId}/modules/order` with `{ "moduleIds": [2, 1] }` (all IDs exactly once)
 - `GET /api/courses/{courseId}/modules` (course owner or enrolled learner)
 - `POST /api/courses/{courseId}/modules` (teacher; multipart fields: `title`,
   `type` (`TEXT`, `LINK`, or `PDF`), `content` for text/link, and `file` for PDF)
@@ -208,6 +214,7 @@ Postgres `bytea`; configure the upload limit with
 - `GET /api/quizzes/{quizId}` (teacher sees correct choices; learners do not)
 - `PUT /api/quizzes/{quizId}` and `DELETE /api/quizzes/{quizId}` (teacher;
   only before any learner starts an attempt)
+- `POST /api/quizzes/{quizId}/attempt/submit` (final full answer snapshot; idempotent)
 - `POST /api/quizzes/{quizId}/attempt` (learner starts their single attempt)
 - `GET /api/quizzes/{quizId}/attempt` (learner's own saved attempt/result)
 - `PUT /api/quizzes/{quizId}/attempt` (save or revise answers before the due time)
@@ -225,7 +232,8 @@ the due time.
 - `DELETE /api/enrollments/{enrollmentId}` (learner leaves or teacher removes learner)
 
 ### Progress
-- `PUT /api/progress?userId=1&courseId=1&completedLessons=3&totalLessons=10`
+- `PUT /api/progress` is retired (410); use module completion instead.
+- `PUT /api/modules/{moduleId}/completion` with `{ "completed": true }`
 - `GET /api/progress/user/{userId}/course/{courseId}`
 - `GET /api/progress/user/{userId}`
 - `GET /api/progress/course/{courseId}`

@@ -15,7 +15,7 @@ relevant source and tests before editing; the context document is a snapshot.
   `mvn -Dtest=AuthenticationFlowTest test` (see the context guide for others).
 - Build the frontend with `npm run build` from `frontend/`. It replaces
   `src/main/resources/static/`; that directory is generated and ignored.
-- There are currently no frontend lint, test, or typecheck scripts.
+- Frontend browser tests use Playwright. No TypeScript or full typecheck is needed.
 - The backend reads ignored `.env.properties` from the working directory or
   process environment variables. Never print or commit its database password.
 - For real Postgres tests, run `./scripts/test-postgres.ps1`; use `-PostgresBin`
@@ -45,7 +45,7 @@ relevant source and tests before editing; the context document is a snapshot.
   Login uses URL-encoded form fields; module uploads use `FormData`.
 - Use service view records for modules, quizzes, attempts, and progress. Quiz
   answers must remain hidden from learners until their attempt is graded.
-- Course progress combines manual lesson counts and due quiz attempts. Read
+- Course progress combines actual module completions and submitted/due quiz attempts. Read
   `ProgressService` and `QuizAttemptRepository` before changing this behavior.
 - Schema changes belong in `supabase/migrations/`; Hibernate uses `ddl-auto=validate`.
   Apply migrations with a privileged connection, never the application's DML-only
