@@ -4,7 +4,8 @@ import com.it342g02.learnon.entity.Course;
 import com.it342g02.learnon.entity.Enrollment;
 import com.it342g02.learnon.entity.Progress;
 import com.it342g02.learnon.entity.User;
-import com.it342g02.learnon.repository.CourseRepository;
+import com.it342g02.learnon.repository.CourseModuleRepository;
+import com.it342g02.learnon.repository.ModuleCompletionRepository;
 import com.it342g02.learnon.repository.EnrollmentRepository;
 import com.it342g02.learnon.repository.ProgressRepository;
 import com.it342g02.learnon.repository.QuizAttemptRepository;
@@ -20,6 +21,10 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
+import java.time.ZoneOffset;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -27,7 +32,8 @@ public class ProgressService {
 
     private final ProgressRepository progressRepository;
     private final UserRepository userRepository;
-    private final CourseRepository courseRepository;
+    private final CourseModuleRepository moduleRepository;
+    private final ModuleCompletionRepository completionRepository;
     private final EnrollmentRepository enrollmentRepository;
     private final CourseService courseService;
     private final QuizRepository quizRepository;
@@ -36,14 +42,16 @@ public class ProgressService {
     public ProgressService(
             ProgressRepository progressRepository,
             UserRepository userRepository,
-            CourseRepository courseRepository,
+            CourseModuleRepository moduleRepository,
+            ModuleCompletionRepository completionRepository,
             EnrollmentRepository enrollmentRepository,
             CourseService courseService,
             QuizRepository quizRepository,
             QuizAttemptRepository quizAttemptRepository) {
         this.progressRepository = progressRepository;
         this.userRepository = userRepository;
-        this.courseRepository = courseRepository;
+        this.moduleRepository = moduleRepository;
+        this.completionRepository = completionRepository;
         this.enrollmentRepository = enrollmentRepository;
         this.courseService = courseService;
         this.quizRepository = quizRepository;
@@ -57,47 +65,13 @@ public class ProgressService {
             int totalLessons,
             String authenticatedEmail) {
 
-        if (completedLessons < 0 || totalLessons < 0
-                || completedLessons > totalLessons) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Invalid lesson progress values.");
-        }
-
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "User not found: " + userId));
-
         User authenticatedUser = findUser(authenticatedEmail);
         if (!"LEARNER".equals(authenticatedUser.getRole())
                 || !authenticatedUser.getId().equals(userId)) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN, "Learners can only update their own progress.");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Learners can only update their own progress.");
         }
-
-        Course course = courseRepository.findById(courseId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Course not found: " + courseId));
-
-        Enrollment enrollment = enrollmentRepository.findByUser_IdAndCourse_Id(userId, courseId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.FORBIDDEN, "Enroll in the course before updating progress."));
-
-        Progress progress = progressRepository
-                .findByUser_IdAndCourse_Id(userId, courseId)
-                .orElseGet(Progress::new);
-
-        progress.setUser(user);
-        progress.setCourse(course);
-        progress.setCompletedLessons(completedLessons);
-        progress.setTotalLessons(totalLessons);
-
-        double percentage = totalLessons == 0
-                ? 0.0
-                : (completedLessons * 100.0) / totalLessons;
-
-        progress.setCompletionPercentage(percentage);
-
-        return toViews(List.of(enrollment), List.of(progressRepository.save(progress))).get(0);
+        throw new ResponseStatusException(HttpStatus.GONE,
+                "Progress is now automatic. Mark individual lessons complete instead.");
     }
 
     @Transactional(readOnly = true)
@@ -152,24 +126,37 @@ public class ProgressService {
         quizAttemptRepository.countCompletedQuizzes(courseIds, learnerIds, Instant.now())
                 .forEach(count -> completed.put(
                         new LearnerCourse(count.getLearnerId(), count.getCourseId()), count.getTotal()));
-        Map<LearnerCourse, Progress> lessons = new HashMap<>();
-        lessonProgress.forEach(progress -> lessons.put(
-                new LearnerCourse(progress.getUser().getId(), progress.getCourse().getId()), progress));
+        Map<Long, List<CourseModuleRepository.Outline>> outlines = moduleRepository.findOutlines(courseIds)
+                .stream().collect(Collectors.groupingBy(CourseModuleRepository.Outline::getCourseId));
+        Map<LearnerCourse, Set<Long>> completedModules = new HashMap<>();
+        Map<LearnerCourse, Instant> lastCompleted = new HashMap<>();
+        completionRepository.findCompletions(learnerIds, courseIds).forEach(completion -> {
+            LearnerCourse key = new LearnerCourse(completion.getUserId(), completion.getCourseId());
+            completedModules.computeIfAbsent(key, ignored -> new HashSet<>()).add(completion.getModuleId());
+            lastCompleted.merge(key, completion.getCompletedAt(), (a, b) -> a.isAfter(b) ? a : b);
+        });
+        Map<LearnerCourse, Progress> legacy = new HashMap<>();
+        lessonProgress.forEach(p -> legacy.put(new LearnerCourse(p.getUser().getId(), p.getCourse().getId()), p));
 
         return enrollments.stream().map(enrollment -> {
             Long courseId = enrollment.getCourse().getId();
             LearnerCourse key = new LearnerCourse(enrollment.getUser().getId(), courseId);
-            Progress progress = lessons.get(key);
-            int completedLessons = progress == null ? 0 : progress.getCompletedLessons();
-            int totalLessons = progress == null ? 0 : progress.getTotalLessons();
+            List<CourseModuleRepository.Outline> modules = outlines.getOrDefault(courseId, List.of());
+            Set<Long> done = completedModules.getOrDefault(key, Set.of());
+            int completedLessons = done.size();
+            int totalLessons = modules.size();
+            var next = modules.stream().filter(m -> !done.contains(m.getId())).findFirst().orElse(null);
             long totalQuizzes = totals.getOrDefault(courseId, 0L);
             long completedQuizzes = completed.getOrDefault(key, 0L);
             long total = totalLessons + totalQuizzes;
             double percentage = total == 0 ? 0.0 : (completedLessons + completedQuizzes) * 100.0 / total;
-            return new ProgressView(progress == null ? null : progress.getId(),
+            Progress old = legacy.get(key);
+            Instant latest = lastCompleted.get(key);
+            return new ProgressView(old == null ? null : old.getId(),
                     enrollment.getUser(), enrollment.getCourse(), completedLessons, totalLessons,
                     completedQuizzes, totalQuizzes, percentage,
-                    progress == null ? null : progress.getUpdatedAt());
+                    latest == null ? null : LocalDateTime.ofInstant(latest, ZoneOffset.UTC),
+                    next == null ? null : next.getId(), next == null ? null : next.getTitle());
         }).toList();
     }
 
@@ -190,5 +177,7 @@ public class ProgressService {
             long completedQuizzes,
             long totalQuizzes,
             double completionPercentage,
-            LocalDateTime updatedAt) {}
+            LocalDateTime updatedAt,
+            Long nextModuleId,
+            String nextModuleTitle) {}
 }

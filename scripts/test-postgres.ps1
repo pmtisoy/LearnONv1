@@ -12,6 +12,15 @@ $started = $false
 
 function Invoke-Checked {
     param([string]$Program, [string[]]$Arguments)
+    if ([System.IO.Path]::GetFileName($Program) -eq 'pg_ctl.exe') {
+        # Await only pg_ctl, not the long-lived server's inherited output handles.
+        # PowerShell redirection can otherwise hang after "server started".
+        $quotedArguments = $Arguments | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' }
+        $controlProcess = Start-Process -FilePath $Program -ArgumentList $quotedArguments -PassThru -WindowStyle Hidden
+        if (-not $controlProcess.WaitForExit(60000)) { throw 'Postgres control command timed out.' }
+        if ($controlProcess.ExitCode -ne 0) { throw "$Program exited with code $($controlProcess.ExitCode)" }
+        return
+    }
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE" }
 }

@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Service
@@ -38,7 +39,7 @@ public class QuizService {
     }
 
     public QuizView create(Long courseId, String email, QuizInput input) {
-        Course course = courseService.requireTeacherOwnedCourse(courseId, email);
+        Course course = courseService.requireActiveTeacherOwnedCourse(courseId, email);
         Quiz quiz = new Quiz();
         quiz.setCourse(course);
         updateQuizContent(quiz, input);
@@ -46,16 +47,16 @@ public class QuizService {
     }
 
     public QuizView update(Long quizId, String email, QuizInput input) {
-        Quiz quiz = findQuiz(quizId);
-        courseService.requireTeacherOwnedCourse(quiz.getCourse().getId(), email);
+        Quiz quiz = lockQuiz(quizId);
+        courseService.requireActiveTeacherOwnedCourse(quiz.getCourse().getId(), email);
         ensureEditable(quiz);
         updateQuizContent(quiz, input);
         return toView(quizRepository.save(quiz), true);
     }
 
     public void delete(Long quizId, String email) {
-        Quiz quiz = findQuiz(quizId);
-        courseService.requireTeacherOwnedCourse(quiz.getCourse().getId(), email);
+        Quiz quiz = lockQuiz(quizId);
+        courseService.requireActiveTeacherOwnedCourse(quiz.getCourse().getId(), email);
         if (attemptRepository.existsByQuiz_Id(quizId)) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT, "A quiz with learner attempts cannot be deleted.");
@@ -70,6 +71,7 @@ public class QuizService {
             courseService.requireTeacherOwnedCourse(courseId, email);
         } else {
             requireLearnerEnrollment(user, courseId);
+            courseService.lockCourse(courseId);
         }
         return quizRepository.findByCourse_IdOrderByDueAtAsc(courseId)
                 .stream()
@@ -91,8 +93,9 @@ public class QuizService {
     }
 
     public AttemptView startAttempt(Long quizId, String email) {
-        Quiz quiz = findQuiz(quizId);
+        Quiz quiz = lockQuiz(quizId);
         User learner = requireLearner(quiz.getCourse().getId(), email);
+        courseService.requireActive(quiz.getCourse());
         if (!Instant.now().isBefore(quiz.getDueAt())) {
             throw new ResponseStatusException(HttpStatus.GONE, "The quiz deadline has passed.");
         }
@@ -108,7 +111,7 @@ public class QuizService {
     }
 
     public AttemptView getAttempt(Long quizId, String email) {
-        Quiz quiz = findQuiz(quizId);
+        Quiz quiz = lockQuiz(quizId);
         User learner = requireLearner(quiz.getCourse().getId(), email);
         QuizAttempt attempt = findAttempt(quizId, learner.getId());
         gradeIfDue(attempt);
@@ -116,20 +119,51 @@ public class QuizService {
     }
 
     public AttemptView saveAnswers(Long quizId, String email, List<AnswerInput> inputs) {
-        Quiz quiz = findQuiz(quizId);
+        Quiz quiz = lockQuiz(quizId);
         User learner = requireLearner(quiz.getCourse().getId(), email);
+        courseService.requireActive(quiz.getCourse());
         QuizAttempt attempt = findAttempt(quizId, learner.getId());
+        if (attempt.getSubmittedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This attempt has already been submitted.");
+        }
         gradeIfDue(attempt);
         if (attempt.getGradedAt() != null) {
             return toAttemptView(attempt);
         }
 
+        replaceAnswers(attempt, inputs);
+        return toAttemptView(attemptRepository.save(attempt));
+    }
+
+    public AttemptView submitAttempt(Long quizId, String email, List<AnswerInput> inputs) {
+        Quiz quiz = lockQuiz(quizId);
+        User learner = requireLearner(quiz.getCourse().getId(), email);
+        courseService.requireActive(quiz.getCourse());
+        QuizAttempt attempt = findAttempt(quizId, learner.getId());
+        if (attempt.getSubmittedAt() != null) {
+            gradeIfDue(attempt);
+            return toAttemptView(attempt);
+        }
+        if (attempt.getGradedAt() != null || !Instant.now().isBefore(quiz.getDueAt())) {
+            throw new ResponseStatusException(HttpStatus.GONE, "The quiz deadline has passed.");
+        }
+        replaceAnswers(attempt, inputs);
+        // Both PostgreSQL and H2 persist timestamps at microsecond precision.
+        attempt.setSubmittedAt(Instant.now().truncatedTo(ChronoUnit.MICROS));
+        return toAttemptView(attemptRepository.save(attempt));
+    }
+
+    private void replaceAnswers(QuizAttempt attempt, List<AnswerInput> inputs) {
+        if (inputs == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An answers array is required.");
+        }
+        Quiz quiz = attempt.getQuiz();
         Map<Long, QuizQuestion> questionsById = new HashMap<>();
         quiz.getQuestions().forEach(question -> questionsById.put(question.getId(), question));
         Set<Long> answeredQuestionIds = new HashSet<>();
         List<QuizAnswer> answers = new ArrayList<>();
 
-        for (AnswerInput input : inputs == null ? List.<AnswerInput>of() : inputs) {
+        for (AnswerInput input : inputs) {
             if (input == null || input.questionId() == null
                     || input.selectedChoice() == null
                     || input.selectedChoice() < 1 || input.selectedChoice() > 4
@@ -149,14 +183,22 @@ public class QuizService {
         }
 
         attempt.replaceAnswers(answers);
-        return toAttemptView(attemptRepository.save(attempt));
     }
 
     @Scheduled(fixedDelayString = "${learnon.quiz.grading-interval-ms:30000}")
     public void gradeDueAttempts() {
-        List<QuizAttempt> dueAttempts =
-                attemptRepository.findByGradedAtIsNullAndQuiz_DueAtLessThanEqual(Instant.now());
-        dueAttempts.forEach(this::grade);
+        // Acquire course locks in a stable order, before reading any attempt state.
+        for (Long courseId : attemptRepository.findCourseIdsWithDueAttempts(Instant.now())) {
+            courseService.lockCourse(courseId);
+            gradeAndGetCourseAttempts(courseId);
+        }
+    }
+
+    /** Caller must hold the course lock for the surrounding transaction. */
+    List<QuizAttempt> gradeAndGetCourseAttempts(Long courseId) {
+        List<QuizAttempt> attempts = attemptRepository.findByQuiz_Course_Id(courseId);
+        attempts.forEach(this::gradeIfDue);
+        return attempts;
     }
 
     private void gradeIfDue(QuizAttempt attempt) {
@@ -244,7 +286,7 @@ public class QuizService {
         if (teacher) {
             return new QuizSummary(
                     quiz.getId(), quiz.getTitle(), quiz.getDueAt(), quiz.getQuestions().size(),
-                    false, false, null, null);
+                    false, false, null, null, false, null, status(quiz, null));
         }
         Optional<QuizAttempt> attempt = attemptRepository
                 .findByQuiz_IdAndLearner_Id(quiz.getId(), user.getId());
@@ -256,9 +298,12 @@ public class QuizService {
                 quiz.getDueAt(),
                 quiz.getQuestions().size(),
                 value != null,
-                value != null && value.getGradedAt() != null,
-                value == null ? null : value.getScore(),
-                value == null ? null : value.getTotalQuestions());
+                resultsVisible(quiz, value),
+                resultsVisible(quiz, value) ? value.getScore() : null,
+                resultsVisible(quiz, value) ? value.getTotalQuestions() : null,
+                value != null && value.getSubmittedAt() != null,
+                value == null ? null : value.getSubmittedAt(),
+                status(quiz, value));
     }
 
     private QuizView toView(Quiz quiz, boolean includeCorrectAnswers) {
@@ -275,7 +320,7 @@ public class QuizService {
         Map<Long, QuizAnswer> answersByQuestion = new HashMap<>();
         attempt.getAnswers().forEach(answer ->
                 answersByQuestion.put(answer.getQuestion().getId(), answer));
-        boolean revealAnswers = attempt.getGradedAt() != null;
+        boolean revealAnswers = resultsVisible(attempt.getQuiz(), attempt);
         List<QuestionView> questions = attempt.getQuiz().getQuestions().stream()
                 .map(question -> {
                     QuizAnswer answer = answersByQuestion.get(question.getId());
@@ -290,9 +335,24 @@ public class QuizService {
                 attempt.getQuiz().getDueAt(),
                 attempt.getStartedAt(),
                 revealAnswers,
-                attempt.getScore(),
-                attempt.getTotalQuestions(),
-                questions);
+                revealAnswers ? attempt.getScore() : null,
+                revealAnswers ? attempt.getTotalQuestions() : null,
+                questions,
+                attempt.getSubmittedAt() != null,
+                attempt.getSubmittedAt(),
+                status(attempt.getQuiz(), attempt));
+    }
+
+    static boolean resultsVisible(Quiz quiz, QuizAttempt attempt) {
+        return attempt != null && attempt.getGradedAt() != null && !Instant.now().isBefore(quiz.getDueAt());
+    }
+
+    static String status(Quiz quiz, QuizAttempt attempt) {
+        if (attempt == null) {
+            return Instant.now().isBefore(quiz.getDueAt()) ? "NOT_STARTED" : "MISSED";
+        }
+        if (resultsVisible(quiz, attempt)) return "GRADED";
+        return attempt.getSubmittedAt() != null ? "SUBMITTED" : "IN_PROGRESS";
     }
 
     private QuestionView questionView(
@@ -321,6 +381,15 @@ public class QuizService {
         return quizRepository.findById(quizId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Quiz not found: " + quizId));
+    }
+
+    private Quiz lockQuiz(Long quizId) {
+        // Read only the FK first: loading the attempt/quiz before the lock could
+        // leave stale state in the persistence context after a concurrent submit.
+        Long courseId = attemptRepository.findCourseIdByQuizId(quizId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quiz not found: " + quizId));
+        courseService.lockCourse(courseId);
+        return findQuiz(quizId);
     }
 
     private QuizAttempt findAttempt(Long quizId, Long learnerId) {
@@ -370,7 +439,10 @@ public class QuizService {
             boolean attempted,
             boolean graded,
             Integer score,
-            Integer totalQuestions) {
+            Integer totalQuestions,
+            boolean submitted,
+            Instant submittedAt,
+            String status) {
     }
 
     public record QuizView(
@@ -389,7 +461,10 @@ public class QuizService {
             boolean graded,
             Integer score,
             Integer totalQuestions,
-            List<QuestionView> questions) {
+            List<QuestionView> questions,
+            boolean submitted,
+            Instant submittedAt,
+            String status) {
     }
 
     public record QuestionView(

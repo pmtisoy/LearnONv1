@@ -15,6 +15,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.*;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -48,6 +51,9 @@ class LearningContentServiceTest {
 
     @Autowired
     private ProgressService progressService;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Test
     void storesPdfAndGradesSingleAttemptOnlyAfterTheDeadline() throws Exception {
@@ -117,9 +123,9 @@ class LearningContentServiceTest {
                 () -> quizService.startAttempt(createdQuiz.id(), learner.getEmail()));
 
         ProgressService.ProgressView beforeDeadline =
-                progressService.updateProgress(learner.getId(), courseId, 1, 2, learner.getEmail());
+                moduleService.setCompletion(module.id(), learner.getEmail(), true);
         assertEquals(0, beforeDeadline.completedQuizzes());
-        assertEquals(100.0 / 3, beforeDeadline.completionPercentage());
+        assertEquals(50.0, beforeDeadline.completionPercentage());
 
         Quiz quiz = quizRepository.findById(createdQuiz.id()).orElseThrow();
         quiz.setDueAt(Instant.now().minusSeconds(1));
@@ -128,7 +134,7 @@ class LearningContentServiceTest {
         ProgressService.ProgressView afterDeadline =
                 progressService.getByUserAndCourse(learner.getId(), courseId, learner.getEmail());
         assertEquals(1, afterDeadline.completedQuizzes());
-        assertEquals(200.0 / 3, afterDeadline.completionPercentage());
+        assertEquals(100.0, afterDeadline.completionPercentage());
         List<ProgressService.ProgressView> courseProgress = progressService.getByCourse(courseId, teacher.getEmail());
         assertEquals(2, courseProgress.size());
         assertTrue(courseProgress.stream().allMatch(progress -> progress.totalQuizzes() == 1));
@@ -144,6 +150,115 @@ class LearningContentServiceTest {
         assertEquals(1, result.totalQuestions());
         assertEquals(2, result.questions().get(0).correctChoice());
         assertTrue(result.questions().get(0).correct());
+    }
+
+    @Test
+    void completionOrderingAndArchivePreserveLearningHistory() {
+        String suffix = UUID.randomUUID().toString();
+        User teacher = createUser("teacher-" + suffix + "@example.com");
+        userService.changeRole(teacher.getEmail(), "TEACHER");
+        User learner = createUser("learner-" + suffix + "@example.com");
+        User outsider = createUser("outsider-" + suffix + "@example.com");
+        Course course = new Course();
+        course.setTitle("MVP course");
+        course.setPublished(true);
+        Long courseId = courseService.create(course, teacher.getEmail()).getId();
+        var enrollment = enrollmentService.enroll(learner.getId(), courseId, learner.getEmail());
+        var first = moduleService.create(courseId, teacher.getEmail(), "First",
+                com.it342g02.learnon.entity.ModuleType.TEXT, "First lesson", null);
+        var second = moduleService.create(courseId, teacher.getEmail(), "Second",
+                com.it342g02.learnon.entity.ModuleType.TEXT, "Second lesson", null);
+        assertEquals(first.id(), progressService.getByUserAndCourse(learner.getId(), courseId, learner.getEmail()).nextModuleId());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> moduleService.setCompletion(first.id(), outsider.getEmail(), true)).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> moduleService.setCompletion(first.id(), teacher.getEmail(), true)).getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                () -> moduleService.reorder(courseId, teacher.getEmail(), List.of(first.id(), first.id()))).getStatusCode());
+        assertEquals(second.id(), moduleService.reorder(courseId, teacher.getEmail(), List.of(second.id(), first.id())).get(0).id());
+        assertEquals(second.id(), moduleService.list(courseId, learner.getEmail()).get(0).id());
+        var progress = moduleService.setCompletion(second.id(), learner.getEmail(), true);
+        assertEquals(50, progress.completionPercentage());
+        assertEquals(first.id(), progress.nextModuleId());
+        assertEquals(1, moduleService.setCompletion(second.id(), learner.getEmail(), true).completedLessons());
+        assertTrue(moduleService.list(courseId, learner.getEmail()).get(0).completed());
+        assertEquals(0, moduleService.setCompletion(second.id(), learner.getEmail(), false).completedLessons());
+        moduleService.setCompletion(second.id(), learner.getEmail(), true);
+        assertEquals(HttpStatus.GONE, assertThrows(ResponseStatusException.class,
+                () -> progressService.updateProgress(learner.getId(), courseId, 9, 10, learner.getEmail())).getStatusCode());
+
+        courseService.archive(courseId, true, teacher.getEmail());
+        assertTrue(courseService.getById(courseId, learner.getEmail()).isArchived());
+        assertFalse(courseService.getPublishedCourses().stream().anyMatch(c -> c.getId().equals(courseId)));
+        assertEquals(2, moduleService.list(courseId, learner.getEmail()).size());
+        assertEquals(1, progressService.getByCourse(courseId, teacher.getEmail()).get(0).completedLessons());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> moduleService.setCompletion(first.id(), learner.getEmail(), true)).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> moduleService.delete(first.id(), teacher.getEmail())).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> enrollmentService.enroll(outsider.getId(), courseId, outsider.getEmail())).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> courseService.archive(courseId, false, learner.getEmail())).getStatusCode());
+        Course restored = courseService.archive(courseId, false, teacher.getEmail());
+        assertFalse(restored.isPublished());
+        assertFalse(restored.isArchived());
+        moduleService.delete(second.id(), teacher.getEmail());
+        assertEquals(0, progressService.getByUserAndCourse(learner.getId(), courseId, learner.getEmail()).completedLessons());
+        moduleService.setCompletion(first.id(), learner.getEmail(), true);
+        enrollmentService.cancel(enrollment.getId(), teacher.getEmail());
+        enrollmentService.enroll(learner.getId(), courseId, teacher.getEmail());
+        assertEquals(0, progressService.getByUserAndCourse(learner.getId(), courseId, learner.getEmail()).completedLessons());
+    }
+
+    @Test
+    void archiveWinsAgainstWaitingTeacherEnrollmentAndCancellation() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        User teacher = createUser("race-teacher-" + suffix + "@example.com");
+        userService.changeRole(teacher.getEmail(), "TEACHER");
+        User learner = createUser("race-learner-" + suffix + "@example.com");
+        Course course = new Course();
+        course.setTitle("Archive race");
+        course.setPublished(true);
+        Long courseId = courseService.create(course, teacher.getEmail()).getId();
+        assertArchiveBlocks(courseId, teacher.getEmail(), () ->
+                enrollmentService.enrollByEmail(teacher.getEmail(), courseId, learner.getEmail()));
+        assertTrue(enrollmentService.getByCourse(courseId, teacher.getEmail()).isEmpty());
+        courseService.archive(courseId, false, teacher.getEmail());
+        var enrollment = enrollmentService.enrollByEmail(teacher.getEmail(), courseId, learner.getEmail());
+        assertArchiveBlocks(courseId, teacher.getEmail(), () ->
+                enrollmentService.cancel(enrollment.getId(), teacher.getEmail()));
+        assertEquals(1, enrollmentService.getByCourse(courseId, teacher.getEmail()).size());
+    }
+
+    private void assertArchiveBlocks(Long courseId, String teacherEmail, Runnable mutation) throws Exception {
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            Future<?> archive = workers.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                courseService.archive(courseId, true, teacherEmail);
+                locked.countDown();
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Archive test timed out");
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+            }));
+            assertTrue(locked.await(5, TimeUnit.SECONDS));
+            Future<?> waiting = workers.submit(mutation);
+            assertThrows(TimeoutException.class, () -> waiting.get(250, TimeUnit.MILLISECONDS));
+            release.countDown();
+            archive.get(5, TimeUnit.SECONDS);
+            ExecutionException failure = assertThrows(ExecutionException.class, () -> waiting.get(5, TimeUnit.SECONDS));
+            assertInstanceOf(ResponseStatusException.class, failure.getCause());
+            assertEquals(HttpStatus.CONFLICT, ((ResponseStatusException) failure.getCause()).getStatusCode());
+        } finally {
+            release.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+        }
     }
 
     private User createUser(String email) {

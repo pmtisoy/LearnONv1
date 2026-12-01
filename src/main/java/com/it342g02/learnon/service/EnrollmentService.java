@@ -6,6 +6,7 @@ import com.it342g02.learnon.entity.User;
 import com.it342g02.learnon.repository.CourseRepository;
 import com.it342g02.learnon.repository.EnrollmentRepository;
 import com.it342g02.learnon.repository.ProgressRepository;
+import com.it342g02.learnon.repository.ModuleCompletionRepository;
 import com.it342g02.learnon.repository.UserRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -23,18 +24,21 @@ public class EnrollmentService {
     private final CourseRepository courseRepository;
     private final CourseService courseService;
     private final ProgressRepository progressRepository;
+    private final ModuleCompletionRepository completionRepository;
 
     public EnrollmentService(
             EnrollmentRepository enrollmentRepository,
             UserRepository userRepository,
             CourseRepository courseRepository,
             CourseService courseService,
-            ProgressRepository progressRepository) {
+            ProgressRepository progressRepository,
+            ModuleCompletionRepository completionRepository) {
         this.enrollmentRepository = enrollmentRepository;
         this.userRepository = userRepository;
         this.courseRepository = courseRepository;
         this.courseService = courseService;
         this.progressRepository = progressRepository;
+        this.completionRepository = completionRepository;
     }
 
     public Enrollment enroll(Long userId, Long courseId, String authenticatedEmail) {
@@ -43,9 +47,8 @@ public class EnrollmentService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "User not found: " + userId));
 
-        Course course = courseRepository.findById(courseId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Course not found: " + courseId));
+        Course course = courseService.lockCourse(courseId);
+        courseService.requireActive(course);
 
         if ("LEARNER".equals(authenticatedUser.getRole())) {
             if (!authenticatedUser.getId().equals(user.getId())) {
@@ -81,7 +84,7 @@ public class EnrollmentService {
     }
 
     public Enrollment enrollByEmail(String authenticatedEmail, Long courseId, String learnerEmail) {
-        courseService.requireTeacherOwnedCourse(courseId, authenticatedEmail);
+        courseService.requireActiveTeacherOwnedCourse(courseId, authenticatedEmail);
         User learner = userRepository.findByEmail(learnerEmail.trim().toLowerCase())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Learner not found."));
@@ -112,6 +115,10 @@ public class EnrollmentService {
 
     public void cancel(Long enrollmentId, String authenticatedEmail) {
         User authenticatedUser = findUser(authenticatedEmail);
+        Long courseId = enrollmentRepository.findCourseIdByEnrollmentId(enrollmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Enrollment not found: " + enrollmentId));
+        Course course = courseService.lockCourse(courseId);
         Enrollment enrollment = enrollmentRepository.findById(enrollmentId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
@@ -126,6 +133,9 @@ public class EnrollmentService {
                     HttpStatus.FORBIDDEN, "You cannot manage this enrollment.");
         }
 
+        courseService.requireActive(course);
+        completionRepository.deleteByUser_IdAndModule_Course_Id(
+                enrollment.getUser().getId(), enrollment.getCourse().getId());
         progressRepository.deleteByUser_IdAndCourse_Id(
                 enrollment.getUser().getId(), enrollment.getCourse().getId());
         enrollmentRepository.delete(enrollment);

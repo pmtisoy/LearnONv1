@@ -44,6 +44,7 @@ public class CourseService {
     public Course create(Course course, String email) {
         User teacher = requireTeacher(email);
         course.setId(null);
+        course.setArchived(false);
         course.setTeacher(teacher);
         return courseRepository.save(course);
     }
@@ -56,7 +57,8 @@ public class CourseService {
         User user = findUser(email);
         if ("TEACHER".equals(user.getRole())) {
             requireOwner(course, user);
-        } else if (!course.isPublished()) {
+        } else if ((!course.isPublished() || course.isArchived())
+                && !enrollmentRepository.existsByUser_IdAndCourse_Id(user.getId(), id)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found: " + id);
         }
         return course;
@@ -68,7 +70,7 @@ public class CourseService {
         if ("TEACHER".equals(user.getRole())) {
             return courseRepository.findByTeacher_IdOrderByCreatedAtDesc(user.getId());
         }
-        return courseRepository.findByPublishedTrue();
+        return courseRepository.findByPublishedTrueAndArchivedFalse();
     }
 
     @Transactional(readOnly = true)
@@ -79,15 +81,11 @@ public class CourseService {
 
     @Transactional(readOnly = true)
     public List<Course> getPublishedCourses() {
-        return courseRepository.findByPublishedTrue();
+        return courseRepository.findByPublishedTrueAndArchivedFalse();
     }
 
     public Course update(Long id, Course updatedCourse, String email) {
-        User teacher = requireTeacher(email);
-        Course course = courseRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Course not found: " + id));
-        requireOwner(course, teacher);
+        Course course = requireActiveTeacherOwnedCourse(id, email);
         course.setTitle(updatedCourse.getTitle());
         course.setDescription(updatedCourse.getDescription());
         course.setPublished(updatedCourse.isPublished());
@@ -96,7 +94,7 @@ public class CourseService {
 
     public void delete(Long id, String email) {
         User teacher = requireTeacher(email);
-        Course course = courseRepository.findById(id)
+        Course course = courseRepository.findLockedById(id)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Course not found: " + id));
         requireOwner(course, teacher);
@@ -110,6 +108,37 @@ public class CourseService {
                             + "remove those records before deleting it.");
         }
         courseRepository.delete(course);
+    }
+
+    public Course archive(Long id, boolean archived, String email) {
+        User teacher = requireTeacher(email);
+        Course course = lockCourse(id);
+        requireOwner(course, teacher);
+        if (course.isArchived() != archived) {
+            course.setArchived(archived);
+            course.setPublished(false);
+        }
+        return course;
+    }
+
+    public Course requireActiveTeacherOwnedCourse(Long courseId, String email) {
+        User teacher = requireTeacher(email);
+        Course course = lockCourse(courseId);
+        requireOwner(course, teacher);
+        requireActive(course);
+        return course;
+    }
+
+    public Course lockCourse(Long courseId) {
+        return courseRepository.findLockedById(courseId).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found: " + courseId));
+    }
+
+    public void requireActive(Course course) {
+        if (course.isArchived()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This course is archived. Restore it before making changes.");
+        }
     }
 
     @Transactional(readOnly = true)

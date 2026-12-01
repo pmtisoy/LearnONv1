@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -135,6 +136,13 @@ class AuthenticationFlowTest {
         long courseId = objectMapper.readTree(
                 courseResult.getResponse().getContentAsString()).path("id").asLong();
 
+        MvcResult moduleResult = mockMvc.perform(multipart("/api/courses/{courseId}/modules", courseId)
+                        .session(teacherSession).cookie(csrfCookie(teacherCsrf))
+                        .header(teacherCsrf.path("headerName").asText(), teacherCsrf.path("token").asText())
+                        .param("title", "First lesson").param("type", "TEXT").param("content", "Learn the basics."))
+                .andExpect(status().isOk()).andReturn();
+        long moduleId = objectMapper.readTree(moduleResult.getResponse().getContentAsString()).path("id").asLong();
+
         teacherCsrf = csrfToken(teacherSession);
         mockMvc.perform(post("/api/courses/{courseId}/learners", courseId)
                         .session(teacherSession)
@@ -147,6 +155,12 @@ class AuthenticationFlowTest {
         MockHttpSession learnerSession = login(learnerEmail, password);
         JsonNode learnerCsrf = csrfToken(learnerSession);
         long learnerId = userRepository.findByEmail(learnerEmail).orElseThrow().getId();
+        mockMvc.perform(put("/api/modules/{moduleId}/completion", moduleId)
+                        .session(learnerSession).cookie(csrfCookie(learnerCsrf))
+                        .header(learnerCsrf.path("headerName").asText(), learnerCsrf.path("token").asText())
+                        .contentType(APPLICATION_JSON).content("{\"completed\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"completedLessons\":1,\"totalLessons\":1,\"completionPercentage\":100.0}"));
         mockMvc.perform(put("/api/progress")
                         .session(learnerSession)
                         .cookie(csrfCookie(learnerCsrf))
@@ -156,7 +170,7 @@ class AuthenticationFlowTest {
                         .param("courseId", Long.toString(courseId))
                         .param("completedLessons", "2")
                         .param("totalLessons", "5"))
-                .andExpect(status().isOk());
+                .andExpect(status().isGone());
 
         teacherCsrf = csrfToken(teacherSession);
         mockMvc.perform(get("/api/enrollments/course/{courseId}", courseId)
@@ -166,7 +180,7 @@ class AuthenticationFlowTest {
         mockMvc.perform(get("/api/progress/course/{courseId}", courseId)
                         .session(teacherSession))
                 .andExpect(status().isOk())
-                .andExpect(content().json("[{\"completionPercentage\":40.0}]"));
+                .andExpect(content().json("[{\"completionPercentage\":100.0}]"));
 
         learnerCsrf = csrfToken(learnerSession);
         mockMvc.perform(post("/api/courses")
@@ -238,6 +252,10 @@ class AuthenticationFlowTest {
                         .session(teacherSession))
                 .andExpect(status().isOk())
                 .andExpect(content().json("[]"));
+        mockMvc.perform(delete("/api/modules/{moduleId}", moduleId)
+                        .session(teacherSession).cookie(csrfCookie(teacherCsrf))
+                        .header(teacherCsrf.path("headerName").asText(), teacherCsrf.path("token").asText()))
+                .andExpect(status().isNoContent());
         mockMvc.perform(delete("/api/courses/{courseId}", courseId)
                         .session(teacherSession)
                         .cookie(csrfCookie(teacherCsrf))

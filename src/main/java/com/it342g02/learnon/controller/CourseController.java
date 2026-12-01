@@ -65,6 +65,14 @@ public class CourseController {
         courseService.delete(id, authentication.getName());
     }
 
+    @PutMapping("/{id}/archive")
+    public Course archive(@PathVariable Long id, @Valid @RequestBody ArchiveRequest request,
+                          Authentication authentication) {
+        return courseService.archive(id, request.archived(), authentication.getName());
+    }
+
+    public record ArchiveRequest(@jakarta.validation.constraints.NotNull Boolean archived) {}
+
     @PostMapping("/{courseId}/learners")
     @ResponseStatus(HttpStatus.CREATED)
     public Enrollment enrollLearnerByEmail(

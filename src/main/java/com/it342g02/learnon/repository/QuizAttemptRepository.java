@@ -23,10 +23,23 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
     List<QuizAttempt> findByGradedAtIsNullAndQuiz_DueAtLessThanEqual(Instant dueAt);
 
     @Query("""
+            select distinct a.quiz.course.id from QuizAttempt a
+            where a.gradedAt is null and a.quiz.dueAt <= :now
+            order by a.quiz.course.id
+            """)
+    List<Long> findCourseIdsWithDueAttempts(Instant now);
+
+    @EntityGraph(attributePaths = {"quiz", "quiz.questions", "learner"})
+    List<QuizAttempt> findByQuiz_Course_Id(Long courseId);
+
+    @Query("select q.course.id from Quiz q where q.id = :quizId")
+    Optional<Long> findCourseIdByQuizId(Long quizId);
+
+    @Query("""
             select a.quiz.course.id as courseId, a.learner.id as learnerId, count(a) as total
             from QuizAttempt a
             where a.quiz.course.id in :courseIds and a.learner.id in :learnerIds
-                and a.quiz.dueAt <= :now
+                and (a.submittedAt is not null or a.quiz.dueAt <= :now)
             group by a.quiz.course.id, a.learner.id
             """)
     List<CompletedQuizCount> countCompletedQuizzes(

@@ -4,6 +4,8 @@ import com.it342g02.learnon.entity.Course;
 import com.it342g02.learnon.entity.CourseModule;
 import com.it342g02.learnon.entity.ModuleType;
 import com.it342g02.learnon.entity.User;
+import com.it342g02.learnon.entity.ModuleCompletion;
+import com.it342g02.learnon.repository.ModuleCompletionRepository;
 import com.it342g02.learnon.repository.CourseModuleRepository;
 import com.it342g02.learnon.repository.EnrollmentRepository;
 import com.it342g02.learnon.repository.UserRepository;
@@ -18,6 +20,11 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.List;
 import java.util.Locale;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -29,6 +36,8 @@ public class ModuleService {
     private final EnrollmentRepository enrollmentRepository;
     private final UserRepository userRepository;
     private final CourseService courseService;
+    private final ModuleCompletionRepository completionRepository;
+    private final ProgressService progressService;
     private final long maxPdfBytes;
 
     public ModuleService(
@@ -36,20 +45,26 @@ public class ModuleService {
             EnrollmentRepository enrollmentRepository,
             UserRepository userRepository,
             CourseService courseService,
+            ModuleCompletionRepository completionRepository,
+            ProgressService progressService,
             @Value("${learnon.upload.max-pdf-bytes:20971520}") long maxPdfBytes) {
         this.moduleRepository = moduleRepository;
         this.enrollmentRepository = enrollmentRepository;
         this.userRepository = userRepository;
         this.courseService = courseService;
+        this.completionRepository = completionRepository;
+        this.progressService = progressService;
         this.maxPdfBytes = maxPdfBytes;
     }
 
     @Transactional(readOnly = true)
     public List<ModuleView> list(Long courseId, String email) {
         requireCourseAccess(courseId, email);
-        return moduleRepository.findByCourse_IdOrderByCreatedAtAsc(courseId)
+        User user = userRepository.findByEmail(email).orElseThrow();
+        Set<Long> completed = new HashSet<>(completionRepository.findCompletedModuleIds(user.getId(), courseId));
+        return moduleRepository.findByCourse_IdOrderByPositionAscIdAsc(courseId)
                 .stream()
-                .map(this::toView)
+                .map(module -> toView(module, completed.contains(module.getId())))
                 .toList();
     }
 
@@ -60,9 +75,10 @@ public class ModuleService {
             ModuleType type,
             String content,
             MultipartFile file) {
-        Course course = courseService.requireTeacherOwnedCourse(courseId, email);
+        Course course = courseService.requireActiveTeacherOwnedCourse(courseId, email);
         CourseModule module = new CourseModule();
         module.setCourse(course);
+        module.setPosition(moduleRepository.maxPosition(courseId) + 1);
         applyContent(module, title, type, content, file, false);
         return toView(moduleRepository.save(module));
     }
@@ -74,16 +90,53 @@ public class ModuleService {
             ModuleType type,
             String content,
             MultipartFile file) {
-        CourseModule module = findModule(moduleId);
-        courseService.requireTeacherOwnedCourse(module.getCourse().getId(), email);
+        CourseModule module = lockModule(moduleId);
+        courseService.requireActiveTeacherOwnedCourse(module.getCourse().getId(), email);
         applyContent(module, title, type, content, file, true);
         return toView(moduleRepository.save(module));
     }
 
     public void delete(Long moduleId, String email) {
-        CourseModule module = findModule(moduleId);
-        courseService.requireTeacherOwnedCourse(module.getCourse().getId(), email);
+        CourseModule module = lockModule(moduleId);
+        courseService.requireActiveTeacherOwnedCourse(module.getCourse().getId(), email);
         moduleRepository.delete(module);
+    }
+
+    public List<ModuleView> reorder(Long courseId, String email, List<Long> moduleIds) {
+        courseService.requireActiveTeacherOwnedCourse(courseId, email);
+        List<CourseModule> modules = moduleRepository.findByCourse_IdOrderByPositionAscIdAsc(courseId);
+        Map<Long, CourseModule> byId = modules.stream().collect(Collectors.toMap(CourseModule::getId, Function.identity()));
+        if (moduleIds == null || moduleIds.size() != modules.size()
+                || !new HashSet<>(moduleIds).equals(byId.keySet())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Provide each module in this course exactly once.");
+        }
+        for (int i = 0; i < moduleIds.size(); i++) byId.get(moduleIds.get(i)).setPosition(i);
+        return moduleIds.stream().map(id -> toView(byId.get(id))).toList();
+    }
+
+    public ProgressService.ProgressView setCompletion(Long moduleId, String email, boolean completed) {
+        CourseModule module = lockModule(moduleId);
+        // The course lock serializes completion, ordering, archiving and unenrollment.
+        Course course = courseService.lockCourse(module.getCourse().getId());
+        courseService.requireActive(course);
+        User user = userRepository.findByEmail(email).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated user was not found."));
+        if (!"LEARNER".equals(user.getRole())
+                || !enrollmentRepository.existsByUser_IdAndCourse_Id(user.getId(), course.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Enroll as a learner to complete lessons.");
+        }
+        var existing = completionRepository.findByUser_IdAndModule_Id(user.getId(), moduleId);
+        if (completed && existing.isEmpty()) {
+            ModuleCompletion completion = new ModuleCompletion();
+            completion.setModule(module);
+            completion.setUser(user);
+            completionRepository.save(completion);
+        } else if (!completed) {
+            existing.ifPresent(completionRepository::delete);
+        }
+        completionRepository.flush();
+        return progressService.getByUserAndCourse(user.getId(), course.getId(), email);
     }
 
     @Transactional(readOnly = true)
@@ -115,6 +168,15 @@ public class ModuleService {
         return moduleRepository.findById(moduleId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Module not found: " + moduleId));
+    }
+
+    private CourseModule lockModule(Long moduleId) {
+        Long courseId = moduleRepository.findCourseIdByModuleId(moduleId).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Module not found: " + moduleId));
+        courseService.lockCourse(courseId);
+        // Read mutable fields only after the course lock, so waiting writers see
+        // the latest order/content and deleted modules cannot acquire completions.
+        return findModule(moduleId);
     }
 
     private void applyContent(
@@ -220,12 +282,16 @@ public class ModuleService {
     }
 
     private ModuleView toView(CourseModule module) {
+        return toView(module, false);
+    }
+
+    private ModuleView toView(CourseModule module, boolean completed) {
         return new ModuleView(
                 module.getId(),
                 module.getTitle(),
                 module.getType(),
                 module.getContent(),
-                module.getFileName());
+                module.getFileName(), module.getPosition(), completed);
     }
 
     public record ModuleView(
@@ -233,7 +299,7 @@ public class ModuleService {
             String title,
             ModuleType type,
             String content,
-            String fileName) {
+            String fileName, int position, boolean completed) {
     }
 
     public record PdfFile(String fileName, byte[] content) {

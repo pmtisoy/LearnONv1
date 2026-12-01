@@ -4,6 +4,9 @@ import jakarta.persistence.*;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Entity
 @Table(
@@ -30,6 +33,8 @@ public class QuizAttempt {
 
     private Instant gradedAt;
 
+    private Instant submittedAt;
+
     private Integer score;
 
     private Integer totalQuestions;
@@ -48,11 +53,28 @@ public class QuizAttempt {
     }
 
     public void replaceAnswers(List<QuizAnswer> replacement) {
-        answers.clear();
-        replacement.forEach(answer -> {
-            answer.setAttempt(this);
-            answers.add(answer);
+        Map<Long, QuizAnswer> existing = answers.stream().collect(Collectors.toMap(
+                answer -> answer.getQuestion().getId(), Function.identity()));
+        var retainedQuestionIds = replacement.stream()
+                .map(answer -> answer.getQuestion().getId()).collect(Collectors.toSet());
+        answers.removeIf(answer -> !retainedQuestionIds.contains(answer.getQuestion().getId()));
+        replacement.forEach(incoming -> {
+            QuizAnswer answer = existing.get(incoming.getQuestion().getId());
+            if (answer == null) {
+                incoming.setAttempt(this);
+                answers.add(incoming);
+            } else {
+                answer.setSelectedChoice(incoming.getSelectedChoice());
+            }
         });
+    }
+
+    public Instant getSubmittedAt() {
+        return submittedAt;
+    }
+
+    public void setSubmittedAt(Instant submittedAt) {
+        this.submittedAt = submittedAt;
     }
 
     public Long getId() {
