@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { getCsrfToken, request } from "./api.js";
-import LearningContent from "./LearningContent.jsx";
+import { getCsrfToken, request, SESSION_EXPIRED_MESSAGE } from "./api.js";
+import LearnerDashboard from "./LearnerDashboard.jsx";
+import TeacherDashboard from "./TeacherDashboard.jsx";
 
 function getCourseIdFromHash() {
-  const match = window.location.hash.match(/^#\/courses\/(\d+)$/);
+  const match = window.location.hash.match(/^#\/(?:teacher\/)?courses\/(\d+)(?:\/(?:details|content|results|preview))?$/);
   return match ? Number(match[1]) : null;
 }
 
@@ -40,7 +41,6 @@ function App() {
   const [dashboard, setDashboard] = useState(null);
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardRefresh, setDashboardRefresh] = useState(0);
-  const [courseDraft, setCourseDraft] = useState(null);
   const [selectedCourseId, setSelectedCourseId] = useState(getCourseIdFromHash);
   const refreshDashboard = useCallback(() => {
     setDashboardRefresh((value) => value + 1);
@@ -58,6 +58,20 @@ function App() {
     window.addEventListener("hashchange", syncCourseRoute);
     return () => window.removeEventListener("hashchange", syncCourseRoute);
   }, [user?.role, refreshDashboard]);
+
+  useEffect(() => {
+    function expireSession() {
+      setUser(null);
+      setCsrf(null);
+      setDashboard(null);
+      setMode("login");
+      setNotice("");
+      setError(SESSION_EXPIRED_MESSAGE);
+      getCsrfToken().then(setCsrf).catch(() => {});
+    }
+    window.addEventListener("learnon:session-expired", expireSession);
+    return () => window.removeEventListener("learnon:session-expired", expireSession);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -109,24 +123,8 @@ function App() {
       try {
         if (user.role === "TEACHER") {
           const courses = await request("/api/courses/owned");
-          const managedCourses = await Promise.all(courses.map(async (course) => {
-            const [enrollments, progress] = await Promise.all([
-              request(`/api/enrollments/course/${course.id}`),
-              request(`/api/progress/course/${course.id}`),
-            ]);
-            const progressByUserId = new Map(
-              progress.map((record) => [record.user.id, record]),
-            );
-            return {
-              ...course,
-              enrollments: enrollments.map((enrollment) => ({
-                ...enrollment,
-                progress: progressByUserId.get(enrollment.user.id) ?? null,
-              })),
-            };
-          }));
           if (active) {
-            setDashboard({ role: user.role, courses: managedCourses });
+            setDashboard({ role: user.role, courses });
           }
         } else {
           const [courses, enrollments, progress] = await Promise.all([
@@ -194,29 +192,8 @@ function App() {
       });
       setUser(updatedUser);
       setDashboard(null);
+      window.location.hash = "";
     }, `Your account is now in ${role.toLowerCase()} mode.`);
-  }
-
-  async function saveCourse(event) {
-    event.preventDefault();
-    const editing = Boolean(courseDraft.id);
-    await runDashboardAction(async (token) => {
-      const course = {
-        title: courseDraft.title.trim(),
-        description: courseDraft.description.trim(),
-        published: courseDraft.published,
-      };
-      await request(
-        editing ? `/api/courses/${courseDraft.id}` : "/api/courses",
-        {
-          method: editing ? "PUT" : "POST",
-          csrf: token,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(course),
-        },
-      );
-      setCourseDraft(null);
-    }, editing ? "Course changes saved." : "Course created.");
   }
 
   async function enrollInCourse(courseId) {
@@ -226,51 +203,6 @@ function App() {
         csrf: token,
       });
     }, "You are enrolled in the course.");
-  }
-
-  async function updateProgress(courseId, event) {
-    event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    const completedLessons = Number(values.get("completedLessons"));
-    const totalLessons = Number(values.get("totalLessons"));
-    await runDashboardAction(async (token) => {
-      await request(
-        `/api/progress?userId=${user.id}&courseId=${courseId}&completedLessons=${completedLessons}&totalLessons=${totalLessons}`,
-        { method: "PUT", csrf: token },
-      );
-    }, "Your progress has been updated.");
-  }
-
-  async function addLearner(courseId, event) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const values = new FormData(event.currentTarget);
-    const email = String(values.get("email")).trim();
-    await runDashboardAction(async (token) => {
-      await request(
-        `/api/courses/${courseId}/learners?email=${encodeURIComponent(email)}`,
-        { method: "POST", csrf: token },
-      );
-      form.reset();
-    }, "Learner added to the course.");
-  }
-
-  async function removeEnrollment(enrollmentId) {
-    await runDashboardAction(async (token) => {
-      await request(`/api/enrollments/${enrollmentId}`, {
-        method: "DELETE",
-        csrf: token,
-      });
-    }, "Learner removed from the course.");
-  }
-
-  async function deleteCourse(courseId) {
-    await runDashboardAction(async (token) => {
-      await request(`/api/courses/${courseId}`, {
-        method: "DELETE",
-        csrf: token,
-      });
-    }, "Course deleted.");
   }
 
   async function handleSubmit(event) {
@@ -389,13 +321,13 @@ function App() {
   );
 
   return (
-    <main className={`page-shell${isLearner ? " learner-shell" : !user ? " auth-shell" : ""}`}>
+    <main className={`page-shell${user ? " learner-shell" : " auth-shell"}`}>
       <header className="topbar">
-        <a className="brand" href={isLearner ? "#" : "/"} aria-label="LearnOn home">
+        <a className="brand" href="#" aria-label="LearnOn home">
           <BrandMark />
           <span>learn<span className="brand-on">on</span></span>
         </a>
-        {isLearner ? (
+        {user ? (
           <details className="learner-account">
             <summary>Account</summary>
             <div className="learner-account-panel">
@@ -409,7 +341,7 @@ function App() {
       </header>
 
       <section className={`auth-layout${user ? " auth-layout-dashboard" : ""}`}>
-        {!isLearner && <div className="story-panel">
+        {!user && <div className="story-panel">
           <div className="story-content">
             <div className="eyebrow"><span className="eyebrow-dot" /> YOUR NEXT CHAPTER</div>
             <h1>Curiosity looks good <em>on you.</em></h1>
@@ -443,14 +375,12 @@ function App() {
             </div>
           ) : user ? (
             <div className="dashboard">
-              {(!isLearner || selectedCourseId === null) && <div className="dashboard-heading">
+              {selectedCourseId === null && <div className="dashboard-heading">
                 <div>
                   <h2>Welcome back, {user.firstName}.</h2>
                   {!isLearner && <p className="form-intro">Choose how you want to use LearnOn today.</p>}
                 </div>
-                {!isLearner && rolePicker}
               </div>}
-              {!isLearner && profile}
 
               {error && <p className="alert alert-error" role="alert">{error}</p>}
               {notice && <p className="alert alert-success" role="status">{notice}</p>}
@@ -463,12 +393,7 @@ function App() {
               ) : user.role === "TEACHER" ? (
                 <TeacherDashboard
                   dashboard={dashboard}
-                  courseDraft={courseDraft}
-                  setCourseDraft={setCourseDraft}
-                  onSaveCourse={saveCourse}
-                  onDeleteCourse={deleteCourse}
-                  onAddLearner={addLearner}
-                  onRemoveEnrollment={removeEnrollment}
+                  selectedCourseId={selectedCourseId}
                   submitting={submitting}
                   csrf={csrf}
                   onQuizProgressChange={refreshDashboard}
@@ -478,7 +403,6 @@ function App() {
                   dashboard={dashboard}
                   selectedCourseId={selectedCourseId}
                   onEnroll={enrollInCourse}
-                  onUpdateProgress={updateProgress}
                   submitting={submitting}
                   csrf={csrf}
                   onQuizProgressChange={refreshDashboard}
@@ -497,11 +421,10 @@ function App() {
                 </p>
               </div>
 
-              <div className="mode-switch" role="tablist" aria-label="Account action">
+              <div className="mode-switch" role="group" aria-label="Account action">
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={mode === "login"}
+                  aria-pressed={mode === "login"}
                   className={mode === "login" ? "active" : ""}
                   onClick={() => changeMode("login")}
                 >
@@ -509,8 +432,7 @@ function App() {
                 </button>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={mode === "register"}
+                  aria-pressed={mode === "register"}
                   className={mode === "register" ? "active" : ""}
                   onClick={() => changeMode("register")}
                 >
@@ -593,406 +515,6 @@ function App() {
         <span>Keep growing.</span>
       </footer>
     </main>
-  );
-}
-
-function LearnerDashboard({
-  dashboard,
-  selectedCourseId,
-  onEnroll,
-  onUpdateProgress,
-  submitting,
-  csrf,
-  onQuizProgressChange,
-}) {
-  const enrollments = dashboard?.enrollments ?? [];
-  const enrolledCourseIds = new Set(enrollments.map((entry) => entry.course.id));
-  const availableCourses = (dashboard?.courses ?? []).filter(
-    (course) => !enrolledCourseIds.has(course.id),
-  );
-  const progressByCourseId = dashboard?.progressByCourseId ?? new Map();
-  const selectedEnrollment = enrollments.find(
-    (enrollment) => enrollment.course.id === selectedCourseId,
-  );
-  const selectedCourse = selectedEnrollment?.course
-    ?? (dashboard?.courses ?? []).find((course) => course.id === selectedCourseId);
-
-  if (selectedCourseId !== null) {
-    if (!selectedCourse) {
-      return (
-        <section className="learner-course-page">
-          <a className="back-link" href="#">← Back to courses</a>
-          <p className="empty-state">This course is unavailable.</p>
-        </section>
-      );
-    }
-
-    return (
-      <LearnerCoursePage
-        course={selectedCourse}
-        enrolled={Boolean(selectedEnrollment)}
-        progress={progressByCourseId.get(selectedCourse.id)}
-        onEnroll={onEnroll}
-        onUpdateProgress={onUpdateProgress}
-        submitting={submitting}
-        csrf={csrf}
-        onQuizProgressChange={onQuizProgressChange}
-      />
-    );
-  }
-
-  return (
-    <div className="role-dashboard">
-      <section className="dashboard-section">
-        <div className="section-heading">
-          <div>
-            <h3>My courses <span className="count-pill">{enrollments.length}</span></h3>
-          </div>
-        </div>
-        {enrollments.length === 0 ? (
-          <p className="empty-state">You haven’t enrolled in a course yet. Find a course below to get started.</p>
-        ) : (
-          <div className="learner-course-list">
-            {enrollments.map((enrollment) => (
-              <CourseLink
-                course={enrollment.course}
-                percentage={Math.round(progressByCourseId.get(enrollment.course.id)?.completionPercentage ?? 0)}
-                key={enrollment.id}
-              />
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="dashboard-section">
-        <div className="section-heading">
-          <div>
-            <h3>Explore courses</h3>
-          </div>
-        </div>
-        {availableCourses.length === 0 ? (
-          <p className="empty-state">
-            {enrollments.length ? "You’re enrolled in every available course." : "No published courses are available yet."}
-          </p>
-        ) : (
-          <div className="learner-course-list">
-            {availableCourses.map((course) => (
-              <CourseLink course={course} key={course.id} />
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
-  );
-}
-
-function CourseLink({ course, percentage }) {
-  return (
-    <a className="learner-course-link" href={`#/courses/${course.id}`}>
-      <div>
-        <strong>{course.title}</strong>
-        {course.teacherName && <span>{course.teacherName}</span>}
-        {percentage !== undefined && <span>{percentage}% complete</span>}
-      </div>
-      <span className="course-link-arrow" aria-hidden="true">›</span>
-    </a>
-  );
-}
-
-function LearnerCoursePage({
-  course,
-  enrolled,
-  progress,
-  onEnroll,
-  onUpdateProgress,
-  submitting,
-  csrf,
-  onQuizProgressChange,
-}) {
-  const percentage = Math.round(progress?.completionPercentage ?? 0);
-
-  return (
-    <section className="learner-course-page">
-      <a className="back-link" href="#">← Back to courses</a>
-      <header className="learner-course-heading">
-        <h3>{course.title}</h3>
-        <p>Teacher: {course.teacherName || "Not specified"}</p>
-        {course.description && <p className="course-description">{course.description}</p>}
-      </header>
-
-      {enrolled ? (
-        <>
-          <section className="course-progress-panel" aria-labelledby="course-progress-title">
-            <div className="progress-label">
-              <strong id="course-progress-title">Your progress</strong>
-              <strong>{percentage}%</strong>
-            </div>
-            <div className="progress-track" role="progressbar" aria-labelledby="course-progress-title" aria-valuenow={percentage}>
-              <span style={{ width: `${percentage}%` }} />
-            </div>
-            <span className="progress-caption">
-              {progress?.completedLessons ?? 0} of {progress?.totalLessons ?? 0} lessons completed
-            </span>
-            <span className="progress-caption">
-              {progress?.completedQuizzes ?? 0} of {progress?.totalQuizzes ?? 0} quizzes completed
-            </span>
-            <details className="progress-editor">
-              <summary>Edit lesson progress</summary>
-              <form
-                className="progress-form"
-                onSubmit={(event) => onUpdateProgress(course.id, event)}
-              >
-                <label>
-                  Completed lessons
-                  <input
-                    type="number"
-                    name="completedLessons"
-                    min="0"
-                    defaultValue={progress?.completedLessons ?? 0}
-                    key={`${course.id}-${progress?.completedLessons ?? 0}`}
-                    required
-                  />
-                </label>
-                <label>
-                  Total lessons
-                  <input
-                    type="number"
-                    name="totalLessons"
-                    min="0"
-                    defaultValue={progress?.totalLessons ?? 0}
-                    key={`${course.id}-${progress?.totalLessons ?? 0}`}
-                    required
-                  />
-                </label>
-                <button className="button button-primary small-button" disabled={submitting}>
-                  Update lessons
-                </button>
-              </form>
-            </details>
-          </section>
-          <LearningContent
-            key={course.id}
-            courseId={course.id}
-            role="LEARNER"
-            csrf={csrf}
-            onQuizProgressChange={onQuizProgressChange}
-          />
-        </>
-      ) : (
-        <div className="course-enrollment-panel">
-          <p>Enroll in this course to access its lessons and track your progress.</p>
-          <button
-            className="button button-primary small-button"
-            type="button"
-            onClick={() => onEnroll(course.id)}
-            disabled={submitting}
-          >
-            Enroll in course
-          </button>
-        </div>
-      )}
-    </section>
-  );
-}
-
-function TeacherDashboard({
-  dashboard,
-  courseDraft,
-  setCourseDraft,
-  onSaveCourse,
-  onDeleteCourse,
-  onAddLearner,
-  onRemoveEnrollment,
-  submitting,
-  csrf,
-  onQuizProgressChange,
-}) {
-  const courses = dashboard?.courses ?? [];
-
-  return (
-    <div className="role-dashboard">
-      <section className="dashboard-section">
-        <div className="section-heading">
-          <div>
-            <div className="eyebrow">TEACHER STUDIO</div>
-            <h3>Your courses <span className="count-pill">{courses.length}</span></h3>
-          </div>
-          {!courseDraft && (
-            <button
-              className="button button-primary small-button"
-              type="button"
-              onClick={() => setCourseDraft({
-                id: null,
-                title: "",
-                description: "",
-                published: true,
-              })}
-            >
-              + Add course
-            </button>
-          )}
-        </div>
-
-        {courseDraft && (
-          <form className="course-editor" onSubmit={onSaveCourse}>
-            <div className="editor-heading">
-              <h4>{courseDraft.id ? "Edit course" : "Create a course"}</h4>
-              <button
-                className="icon-button"
-                type="button"
-                onClick={() => setCourseDraft(null)}
-                aria-label="Close course editor"
-              >
-                ×
-              </button>
-            </div>
-            <label className="field">
-              <span>Course title</span>
-              <input
-                value={courseDraft.title}
-                onChange={(event) => setCourseDraft({ ...courseDraft, title: event.target.value })}
-                required
-                maxLength="150"
-                placeholder="e.g. Introduction to design"
-              />
-            </label>
-            <label className="field">
-              <span>Description</span>
-              <textarea
-                value={courseDraft.description}
-                onChange={(event) => setCourseDraft({ ...courseDraft, description: event.target.value })}
-                rows="3"
-                placeholder="What will learners explore?"
-              />
-            </label>
-            <label className="checkbox-field">
-              <input
-                type="checkbox"
-                checked={courseDraft.published}
-                onChange={(event) => setCourseDraft({ ...courseDraft, published: event.target.checked })}
-              />
-              Publish so learners can enroll
-            </label>
-            <div className="editor-actions">
-              <button className="button button-primary small-button" disabled={submitting}>
-                {courseDraft.id ? "Save changes" : "Create course"}
-              </button>
-              <button
-                className="button button-secondary small-button"
-                type="button"
-                onClick={() => setCourseDraft(null)}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-
-        {courses.length === 0 && !courseDraft ? (
-          <p className="empty-state">Create your first course to start building your learning community.</p>
-        ) : (
-          <div className="teacher-course-list">
-            {courses.map((course) => (
-              <article className="teacher-course-card" key={course.id}>
-                <div className="teacher-course-heading">
-                  <div>
-                    <div className="course-card-topline">
-                      <span className="course-kicker">YOUR COURSE</span>
-                      <span className={`status-pill${course.published ? "" : " status-draft"}`}>
-                        {course.published ? "Published" : "Draft"}
-                      </span>
-                    </div>
-                    <h4>{course.title}</h4>
-                    <p>{course.description || "No description added."}</p>
-                  </div>
-                  <div className="course-actions">
-                    <button
-                      className="text-button"
-                      type="button"
-                      onClick={() => setCourseDraft({
-                        id: course.id,
-                        title: course.title,
-                        description: course.description ?? "",
-                        published: course.published,
-                      })}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      className="text-button danger-text"
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => onDeleteCourse(course.id)}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-
-                <div className="learner-list-heading">
-                  <strong>Learners <span className="count-pill">{course.enrollments.length}</span></strong>
-                  <span>Progress in this course</span>
-                </div>
-                {course.enrollments.length === 0 ? (
-                  <p className="empty-inline">No learners enrolled yet.</p>
-                ) : (
-                  <div className="learner-list">
-                    {course.enrollments.map((enrollment) => {
-                      const progress = enrollment.progress;
-                      const percentage = Math.round(progress?.completionPercentage ?? 0);
-                      return (
-                        <div className="learner-row" key={enrollment.id}>
-                          <span className="learner-avatar">
-                            {enrollment.user.firstName?.charAt(0)}{enrollment.user.lastName?.charAt(0)}
-                          </span>
-                          <span className="learner-name">
-                            <strong>{enrollment.user.firstName} {enrollment.user.lastName}</strong>
-                            <span>{enrollment.user.email}</span>
-                            <span className="learner-progress-counts">
-                              {progress?.completedLessons ?? 0}/{progress?.totalLessons ?? 0} lessons
-                              {" · "}
-                              {progress?.completedQuizzes ?? 0}/{progress?.totalQuizzes ?? 0} quizzes
-                            </span>
-                          </span>
-                          <span className="learner-progress">
-                            <strong>{percentage}%</strong>
-                            <span className="progress-track"><span style={{ width: `${percentage}%` }} /></span>
-                          </span>
-                          <button
-                            className="text-button danger-text"
-                            type="button"
-                            disabled={submitting}
-                            onClick={() => onRemoveEnrollment(enrollment.id)}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <form className="add-learner-form" onSubmit={(event) => onAddLearner(course.id, event)}>
-                  <label className="field">
-                    <span>Add learner by email</span>
-                    <input type="email" name="email" placeholder="learner@example.com" required />
-                  </label>
-                  <button className="button button-secondary small-button" disabled={submitting}>
-                    Add learner
-                  </button>
-                </form>
-                <LearningContent
-                  courseId={course.id}
-                  role="TEACHER"
-                  csrf={csrf}
-                  onQuizProgressChange={onQuizProgressChange}
-                />
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
   );
 }
 

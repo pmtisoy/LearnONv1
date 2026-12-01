@@ -84,8 +84,8 @@ Use a separate, explicitly planned import if legacy data is needed later.
 
 ## Verification and rollback
 
-Run `mvn test` for the four default test scenarios on H2 in PostgreSQL mode.
-`PostgresLearningContentTest` is skipped unless its explicit local test URL is
+Run `mvn test` for backend tests on H2 in PostgreSQL mode.
+`PostgresLearningContentTest` and `PostgresQuizSubmissionTest` are skipped unless its explicit local test URL is
 provided. It accepts only `localhost`/`127.0.0.1` URLs for database `learnon_test`.
 
 On Windows with PostgreSQL installed:
@@ -96,7 +96,7 @@ On Windows with PostgreSQL installed:
 
 The script starts a separate cluster on an available loopback port, creates
 stand-in Supabase API roles, applies migrations, validates an empty-schema
-rollback and reapply, and runs all five scenarios. Tests connect as the
+rollback and reapply, and runs the backend suite. Tests connect as the
 restricted backend role. Local trust authentication is confined to that
 temporary loopback-only cluster. The cluster is stopped afterward; its files
 and logs remain under ignored `target/` for diagnosis. An existing system

@@ -23,6 +23,13 @@ public class Course {
     @Column(nullable = false)
     private boolean published = false;
 
+    @Column(nullable = false)
+    private boolean archived = false;
+
+    public boolean isArchived() { return archived; }
+
+    public void setArchived(boolean archived) { this.archived = archived; }
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "teacher_id")
     private User teacher;

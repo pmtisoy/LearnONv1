@@ -76,7 +76,16 @@ public class QuizController {
         return quizService.saveAnswers(
                 quizId,
                 authentication.getName(),
-                request == null ? List.of() : request.answers());
+                request == null ? null : request.answers());
+    }
+
+    @PostMapping("/api/quizzes/{quizId}/attempt/submit")
+    public QuizService.AttemptView submitAttempt(
+            @PathVariable Long quizId,
+            @RequestBody AnswerRequest request,
+            Authentication authentication) {
+        return quizService.submitAttempt(quizId, authentication.getName(),
+                request == null ? null : request.answers());
     }
 
     public record AnswerRequest(List<QuizService.AnswerInput> answers) {

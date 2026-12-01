@@ -2,6 +2,9 @@ package com.it342g02.learnon.controller;
 
 import com.it342g02.learnon.entity.ModuleType;
 import com.it342g02.learnon.service.ModuleService;
+import com.it342g02.learnon.service.ProgressService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -76,4 +79,19 @@ public class ModuleController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .body(pdf.content());
     }
+
+    @PutMapping("/api/courses/{courseId}/modules/order")
+    public List<ModuleService.ModuleView> reorder(@PathVariable Long courseId,
+            @Valid @RequestBody OrderRequest request, Authentication authentication) {
+        return moduleService.reorder(courseId, authentication.getName(), request.moduleIds());
+    }
+
+    @PutMapping("/api/modules/{moduleId}/completion")
+    public ProgressService.ProgressView complete(@PathVariable Long moduleId,
+            @Valid @RequestBody CompletionRequest request, Authentication authentication) {
+        return moduleService.setCompletion(moduleId, authentication.getName(), request.completed());
+    }
+
+    public record OrderRequest(@NotNull List<Long> moduleIds) {}
+    public record CompletionRequest(@NotNull Boolean completed) {}
 }

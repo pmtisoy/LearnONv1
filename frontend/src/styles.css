@@ -1829,3 +1829,78 @@ p {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Course studio shares the learner space's readable scale and green palette. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid #356a49;
+  outline-offset: 3px;
+}
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  white-space: nowrap;
+}
+.teacher-editor, .teacher-studio, .results-panel { min-width: 0; }
+.teacher-editor p, .teacher-studio p, .results-panel p { color: #506055; font-size: 1rem; line-height: 1.6; }
+.teacher-editor h3, .teacher-studio h3, .learning-content h3 { margin: 0 0 12px; font-size: 1.2rem; }
+.teacher-editor h4, .teacher-studio h4 { font-size: 1.05rem; }
+.teacher-editor .text-button, .teacher-studio .text-button { min-height: 48px; font-size: .9rem; }
+.teacher-editor .button, .teacher-studio .button { min-height: 48px; width: auto; }
+.teacher-course-heading > a { flex-shrink: 0; align-self: center; }
+.teacher-course-heading { flex-wrap: wrap; }
+.teacher-editor .field, .teacher-studio .field, .teacher-editor .checkbox-field, .teacher-studio .checkbox-field { font-size: .95rem; }
+.teacher-editor input:not([type="radio"]):not([type="checkbox"]),
+.teacher-editor textarea, .teacher-editor select,
+.teacher-studio input:not([type="checkbox"]), .teacher-studio textarea {
+  min-height: 48px;
+  padding: 10px;
+  border: 1px solid #748579;
+  border-radius: 6px;
+  background: #fff;
+  color: #304137;
+  font: inherit;
+  font-size: 1rem;
+}
+.teacher-editor input[type="checkbox"], .teacher-studio input[type="checkbox"] { width: 18px; height: 18px; }
+.teacher-editor .status-pill, .teacher-studio .status-pill, .learner-content .status-pill { font-size: .8rem; }
+.teacher-editor .learning-content { padding: 0; border: 0; background: transparent; }
+.teacher-editor .learning-content .module-text, .teacher-editor .learning-content .quiz-meta,
+.teacher-editor .learning-content .module-item a { font-size: .95rem; }
+.teacher-editor .question-editor legend, .teacher-editor .choice-editor { font-size: .95rem; }
+.course-navigation { display: flex; gap: 8px; flex-wrap: wrap; margin-block: 22px; border-bottom: 1px solid #dfe7df; }
+.course-navigation a { display: inline-flex; align-items: center; min-height: 48px; padding: 10px 14px; color: #45634e; border-bottom: 3px solid transparent; text-decoration: none; font-weight: 600; }
+.course-navigation a[aria-current="page"] { border-bottom-color: var(--green); background: #edf5ed; }
+.archive-panel { padding: 16px; border: 1px solid #dfe7df; border-radius: 10px; }
+.archive-filter { margin-block: 16px; min-height: 48px; }
+.editor-actions { flex-wrap: wrap; align-items: center; }
+.editor-actions .button { width: auto; }
+.module-list { margin: 0; padding-inline-start: 25px; }
+.module-list > li { margin-block-end: 12px; padding-inline-start: 4px; }
+.module-list > li::marker { color: #45634e; font-weight: 700; }
+.module-item .status-pill { margin-inline-start: 12px; }
+.module-item .button { margin-block: 10px; }
+.module-item summary { overflow-wrap: anywhere; }
+.course-progress-panel .button { margin-top: 16px; width: auto; }
+.table-wrapper { overflow: auto; max-inline-size: 100%; max-block-size: min(600px, 75vh); margin-block: 18px; border: 1px solid #dfe7df; border-radius: 8px; }
+.results-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: .9rem; }
+.results-table caption { padding: 14px; text-align: start; font-weight: 700; color: #304137; }
+.results-table th, .results-table td { padding: 12px 16px; text-align: start; border-bottom: 1px solid #dfe7df; min-width: 140px; vertical-align: top; }
+.results-table thead { position: sticky; inset-block-start: 0; z-index: 2; background: #edf5ed; }
+.results-table tbody th { position: sticky; inset-inline-start: 0; background: #fff; max-width: 240px; overflow-wrap: anywhere; }
+.results-table small, .result-score { display: block; margin-top: 5px; font-weight: 400; }
+.results-table small { color: #506055; font-size: .8rem; }
+.results-panel .add-learner-form { flex-wrap: wrap; }
+.results-panel .add-learner-form .field { flex-basis: 220px; }
+.learner-shell .alert { font-size: .95rem; line-height: 1.5; }
+.learner-shell :where(input, textarea):user-invalid { border-color: #a14232; }
+.learner-shell button:disabled { cursor: not-allowed; }
+@media (max-width: 600px) {
+  .teacher-editor .choice-editor { grid-template-columns: auto minmax(0, 1fr); }
+  .teacher-editor .choice-editor input:not([type="radio"]) { grid-column: 1 / -1; }
+  .course-navigation a { padding-inline: 8px; }
+  .results-table th, .results-table td { padding: 10px; min-width: 120px; }
+  .teacher-editor .quiz-item { flex-wrap: wrap; }
+}

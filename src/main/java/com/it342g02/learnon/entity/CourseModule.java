@@ -18,6 +18,13 @@ public class CourseModule {
     @Column(nullable = false, length = 150)
     private String title;
 
+    @Column(nullable = false)
+    private int position;
+
+    public int getPosition() { return position; }
+
+    public void setPosition(int position) { this.position = position; }
+
     @Enumerated(EnumType.STRING)
     @Column(name = "module_type", nullable = false, length = 10)
     private ModuleType type;

@@ -1,0 +1,179 @@
+import { test, expect } from '@playwright/test';
+
+async function mockApi(page, role = 'LEARNER', archived = false) {
+  const course = { id: 1, title: 'Learning together', description: 'A demo course', teacherName: 'Alex Teacher', published: !archived, archived };
+  const user = { id: 2, firstName: 'Sam', lastName: 'Learner', email: 'sam@example.com', role };
+  const modules = [
+    { id: 10, title: 'First lesson', type: 'TEXT', content: 'Start here.', position: 0, completed: false },
+    { id: 11, title: 'Second lesson', type: 'TEXT', content: 'Keep learning.', position: 1, completed: false },
+  ];
+  const dueAt = new Date(Date.now() + 3600000).toISOString();
+  const quiz = { id: 20, title: 'Check understanding', questionCount: 1, dueAt, attempted: true, status: 'IN_PROGRESS' };
+  const attempt = { quizId: 20, title: quiz.title, dueAt, graded: false, submitted: false, questions: [{ id: 30, prompt: 'Choose your answer', choices: ['First answer', 'Second answer', 'Third answer', 'Fourth answer'], selectedChoice: null }] };
+  const calls = [];
+  const progress = () => ({ course, completedLessons: modules.filter(m => m.completed).length, totalLessons: 2, completedQuizzes: 0, totalQuizzes: 1, completionPercentage: modules[0].completed ? 33 : 0, nextModuleId: modules.find(m => !m.completed)?.id, nextModuleTitle: modules.find(m => !m.completed)?.title });
+  await page.route('**/api/**', async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const body = req.postDataJSON();
+    calls.push({ path, method: req.method(), body });
+    let data;
+    if (path === '/api/auth/csrf') data = { headerName: 'X-CSRF-TOKEN', token: 'demo' };
+    else if (path === '/api/auth/me') data = user;
+    else if (path === '/api/courses/owned' || path === '/api/courses/published') data = [course];
+    else if (path === '/api/enrollments/user/2' || path === '/api/enrollments/course/1') data = [{ id: 5, user, course }];
+    else if (path.startsWith('/api/progress/')) data = [progress()];
+    else if (path === '/api/courses/1/modules/order') { const ordered = body.moduleIds.map(id => modules.find(m => m.id === id)); modules.splice(0, 2, ...ordered); data = modules; }
+    else if (path === '/api/courses/1/modules') data = modules;
+    else if (path === '/api/courses/1/quizzes') data = [quiz];
+    else if (path === '/api/courses/1/archive') { Object.assign(course, { archived: body.archived, published: false }); data = course; }
+    else if (path === '/api/courses/1/results') data = { courseId: 1, quizzes: [quiz], learners: [{ ...user, userId: 2, ...progress(), quizResults: [{ quizId: 20, status: 'SUBMITTED', score: null, totalQuestions: 1 }] }] };
+    else if (path === '/api/modules/10/completion') { modules[0].completed = body.completed; data = progress(); }
+    else if (path === '/api/quizzes/20/attempt' || path === '/api/quizzes/20/attempt/submit') {
+      if (req.method() === 'PUT') await new Promise(resolve => setTimeout(resolve, 700));
+      if (body?.answers) attempt.questions[0].selectedChoice = body.answers.find(a => a.questionId === 30)?.selectedChoice ?? null;
+      if (path.endsWith('/submit')) { attempt.submitted = true; attempt.status = 'SUBMITTED'; quiz.submitted = true; quiz.status = 'SUBMITTED'; }
+      data = attempt;
+    }
+    else return route.fulfill({ status: 404, json: { message: `Unhandled mock: ${path}` } });
+    await route.fulfill({ json: data });
+  });
+  return { calls, modules, course };
+}
+
+test('completion updates progress and continue learning focuses the next module', async ({ page }) => {
+  const { calls } = await mockApi(page);
+  await page.goto('/#/courses/1');
+  await page.locator('#module-10 summary').click();
+  await page.getByRole('button', { name: 'Mark First lesson complete' }).click();
+  await expect(page.getByText('1 of 2 lessons completed')).toBeVisible();
+  await page.getByRole('button', { name: /Continue learning/ }).click();
+  await expect(page.getByText('Keep learning.', { exact: true })).toBeVisible();
+  expect(calls.some(c => c.path === '/api/modules/10/completion' && c.body.completed)).toBeTruthy();
+  expect(calls.some(c => c.path === '/api/progress')).toBeFalsy();
+});
+
+test('final submission waits for autosave and sends the latest snapshot', async ({ page }) => {
+  const { calls } = await mockApi(page);
+  await page.goto('/#/courses/1');
+  await page.getByRole('button', { name: 'View attempt' }).click();
+  await expect(page.getByText('All answers saved.', { exact: true })).toBeVisible();
+  await page.getByLabel('First answer', { exact: true }).check();
+  await expect(page.getByText('Answer changes will save shortly.', { exact: true })).toBeVisible();
+  await expect.poll(() => calls.some(c => c.method === 'PUT' && c.path.endsWith('/attempt'))).toBeTruthy();
+  await expect(page.getByText('Saving answers…', { exact: true })).toBeVisible();
+  await page.getByLabel('Second answer', { exact: true }).check();
+  await page.getByRole('button', { name: 'Submit quiz', exact: true }).click();
+  await expect(page.getByText(/Submitted. Your answers are locked/)).toBeVisible();
+  await expect(page.getByLabel('Second answer', { exact: true })).toBeChecked();
+  await expect(page.getByLabel('Second answer', { exact: true })).toBeDisabled();
+  const writes = calls.filter(c => c.path.includes('/attempt') && c.method !== 'GET');
+  expect(writes.at(-1)).toMatchObject({ path: '/api/quizzes/20/attempt/submit', body: { answers: [{ questionId: 30, selectedChoice: 2 }] } });
+});
+
+test('a failed pending submission keeps answers and enables an explicit retry', async ({ page }) => {
+  const { calls } = await mockApi(page);
+  let failed = false;
+  await page.route('**/api/quizzes/20/attempt/submit', async route => {
+    if (!failed) { failed = true; return route.fulfill({ status: 503, json: { message: 'Connection interrupted.' } }); }
+    await route.fallback();
+  });
+  await page.goto('/#/courses/1');
+  await page.getByRole('button', { name: 'View attempt' }).click();
+  await page.getByLabel('Fourth answer', { exact: true }).check();
+  await page.getByRole('button', { name: 'Submit quiz', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Could not confirm submission');
+  await expect(page.getByLabel('Fourth answer', { exact: true })).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Submit quiz', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Submit quiz', exact: true }).click();
+  await expect(page.getByText(/Submitted. Your answers are locked/)).toBeVisible();
+  expect(calls.filter(c => c.method === 'PUT' && c.path.endsWith('/attempt'))).toHaveLength(0);
+  expect(calls.find(c => c.path.endsWith('/submit')).body.answers).toEqual([{ questionId: 30, selectedChoice: 4 }]);
+});
+
+for (const status of [401, 403]) {
+  test(`session expiry from ${status} shows global sign-in feedback`, async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/#/courses/1');
+    await page.locator('#module-10 summary').click();
+    await page.route('**/api/auth/me', route => route.fulfill({ status: 401, json: { message: 'Unauthorized' } }));
+    await page.route('**/api/modules/10/completion', route => route.fulfill({ status, json: { message: 'Request denied' } }));
+    await page.getByRole('button', { name: 'Mark First lesson complete' }).click();
+    await expect(page.getByRole('alert')).toContainText('Your session expired. Sign in again');
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true }).last()).toBeVisible();
+    await expect(page.getByLabel('Email address')).toBeVisible();
+  });
+}
+
+test('teacher archives and restores to draft with all archived editing disabled', async ({ page }) => {
+  const { calls } = await mockApi(page, 'TEACHER');
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('/#/teacher/courses/1/details');
+  await page.getByRole('button', { name: 'Archive course', exact: true }).click();
+  await expect(page.getByLabel('Course title (required)')).toBeDisabled();
+  await page.getByRole('link', { name: 'Content', exact: true }).click();
+  await expect(page.getByRole('button', { name: '+ Add module' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Move First lesson/ })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Details', exact: true }).click();
+  await page.getByRole('button', { name: 'Restore course', exact: true }).click();
+  await expect(page.getByLabel('Course title (required)')).toBeEnabled();
+  await expect(page.getByLabel('Publish so learners can enroll')).not.toBeChecked();
+  expect(calls.filter(c => c.path.endsWith('/archive')).map(c => c.body.archived)).toEqual([true, false]);
+});
+
+test('learner preview hides correct answers and never starts an attempt', async ({ page }) => {
+  const { calls } = await mockApi(page, 'TEACHER');
+  await page.route('**/api/quizzes/20', route => route.fulfill({ json: { title: 'Check understanding', questions: [{ id: 30, prompt: 'Preview question', choices: ['One', 'Two', 'Three', 'Four'], correctChoice: 2 }] } }));
+  await page.goto('/#/teacher/courses/1/preview');
+  await page.getByRole('button', { name: 'Preview questions' }).click();
+  await expect(page.getByText('1. Preview question')).toBeVisible();
+  await expect(page.getByText('Correct answer', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('radio')).toHaveCount(4);
+  await expect(page.getByRole('radio').first()).toBeDisabled();
+  expect(calls.some(c => c.method !== 'GET')).toBeFalsy();
+});
+
+test('opening retries a lost start response and recovers the existing attempt', async ({ page }) => {
+  await mockApi(page);
+  await page.route('**/api/courses/1/quizzes', route => route.fulfill({ json: [{ id: 20, title: 'Check understanding', questionCount: 1, attempted: false, dueAt: new Date(Date.now() + 3600000).toISOString() }] }));
+  let starts = 0;
+  await page.route('**/api/quizzes/20/attempt', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    starts++;
+    return route.fulfill({ status: starts === 1 ? 503 : 409, json: { message: starts === 1 ? 'Connection interrupted.' : 'Attempt already exists.' } });
+  });
+  await page.goto('/#/courses/1');
+  await page.getByRole('button', { name: 'Start quiz' }).click();
+  await expect(page.getByRole('alert')).toContainText('Connection interrupted');
+  expect(starts).toBe(1);
+  await page.getByRole('button', { name: 'Retry opening quiz' }).click();
+  await expect(page.getByLabel('First answer', { exact: true })).toBeVisible();
+  expect(starts).toBe(2);
+});
+
+test('teacher editor reorders modules and presents a semantic roster results table', async ({ page }, testInfo) => {
+  const { calls } = await mockApi(page, 'TEACHER');
+  await page.goto('/#/teacher/courses/1/content');
+  await page.getByRole('button', { name: 'Move First lesson down' }).click();
+  await expect.poll(() => calls.find(c => c.path.endsWith('/modules/order'))?.body.moduleIds).toEqual([11, 10]);
+  await page.getByRole('link', { name: 'Results', exact: true }).click();
+  await expect(page.getByRole('table', { name: 'Learner progress and quiz results' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: /Submitted/ })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('teacher-results-desktop.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('region', { name: 'Learner progress and quiz results' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  await page.getByRole('region', { name: 'Learner progress and quiz results' }).focus();
+  await expect(page.getByRole('region', { name: 'Learner progress and quiz results' })).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('teacher-results-mobile.png'), fullPage: true });
+});
+
+test('archived learner content is read only', async ({ page }) => {
+  const { calls } = await mockApi(page, 'LEARNER', true);
+  await page.goto('/#/courses/1');
+  await expect(page.getByText(/This course is archived/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mark First lesson complete' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'View attempt' }).click();
+  await expect(page.getByLabel('First answer', { exact: true })).toBeDisabled();
+  expect(calls.some(c => c.method !== 'GET')).toBeFalsy();
+});
