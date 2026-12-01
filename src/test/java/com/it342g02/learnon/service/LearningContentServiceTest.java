@@ -19,10 +19,11 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:h2:mem:learnon-content-test;MODE=MySQL;DB_CLOSE_DELAY=-1",
+        "spring.datasource.url=jdbc:h2:mem:learnon-content-test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
         "spring.datasource.driver-class-name=org.h2.Driver",
         "spring.datasource.username=sa",
         "spring.datasource.password=",
+        "spring.jpa.properties.hibernate.default_schema=PUBLIC",
         "spring.jpa.hibernate.ddl-auto=create-drop"
 })
 class LearningContentServiceTest {
@@ -64,11 +65,15 @@ class LearningContentServiceTest {
         enrollmentService.enroll(learner.getId(), courseId, learner.getEmail());
         enrollmentService.enroll(otherLearner.getId(), courseId, otherLearner.getEmail());
 
+        byte[] pdfContent = new byte[128 * 1024];
+        byte[] signature = "%PDF-1.4 test".getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(signature, 0, pdfContent, 0, signature.length);
+        pdfContent[pdfContent.length - 1] = 42;
         MockMultipartFile pdf = new MockMultipartFile(
                 "file",
                 "lesson.pdf",
                 "application/pdf",
-                "%PDF-1.4 test".getBytes(StandardCharsets.US_ASCII));
+                pdfContent);
         ModuleService.ModuleView module = moduleService.create(
                 courseId, teacher.getEmail(), "Lesson one",
                 com.it342g02.learnon.entity.ModuleType.PDF, null, pdf);

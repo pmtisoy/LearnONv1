@@ -28,8 +28,8 @@ public class CourseModule {
     @Column(length = 255)
     private String fileName;
 
-    @Lob
-    @Column(name = "file_data", columnDefinition = "LONGBLOB")
+    // PostgreSQL stores the bytes directly; @Lob would use large-object OIDs.
+    @Column(name = "file_data", columnDefinition = "bytea")
     private byte[] fileData;
 
     @Column(nullable = false, updatable = false)

@@ -1,0 +1,5 @@
+-- Hosted provisioning marker: LearnOn's backend login was configured using a
+-- SCRAM-SHA-256 password verifier. Credentials and verifiers are intentionally
+-- excluded from source control. Set learnon_app's password separately when
+-- provisioning another database, then supply it as DB_PASSWORD to Spring Boot.
+-- The version matches the hosted migration history; this file has no DDL.

@@ -1,5 +1,9 @@
 # LearnOn – Spring Boot Learning Platform
 
+For a source-based architecture guide, domain rules, and task navigation, see
+[Project context](docs/PROJECT_CONTEXT.md). Agent working instructions are in
+[AGENTS.md](AGENTS.md).
+
 ## Included scope
 
 The initial four-entity course model has been extended with course modules and
@@ -42,7 +46,7 @@ Security configuration is in `com.it342g02.learnon.config`.
 - Signed-in users can switch between learner and teacher modes.
 - Teachers can manage only their own courses and enrolled learners.
 - Teachers can add titled text, link, and PDF modules to their courses.
-- PDF files are stored in MySQL with a 20 MB upload limit.
+- PDF files are stored in Supabase Postgres as `bytea` with a 20 MB upload limit.
 - Quizzes have four choices per question and exactly one correct choice.
 - Learners can start one attempt per quiz; answer changes save automatically
   before the deadline, and scores and correct answers appear after grading.
@@ -67,20 +71,33 @@ Lesson when that entity is added.
 
 - Java 17 or later
 - Maven
-- MySQL
+- Access to the LearnOn Supabase Postgres project
 - Node.js 18 or later and npm
 
 ## Configure the database
 
-Open `src/main/resources/application.properties`.
+The backend targets the **LearnOn** Supabase project (`adqarmjohxhpzcmtfubn`)
+through its session pooler at `aws-0-ap-southeast-1.pooler.supabase.com:5432`.
+Application tables live in the private `learnon` schema. Spring Security still
+handles accounts, sessions, and authorization; this migration does not use
+Supabase Auth or the browser Data API.
 
-Defaults are:
-- Database: `learnon_db`
-- Username: `root`
-- Password: blank
+The schema has been applied to LearnOn. On a new checkout, copy
+`.env.properties.example` to `.env.properties` in the repository root and set
+`DB_PASSWORD` to the password of the `learnon_app` database login. The local
+configuration file is ignored by Git. It is already configured on this machine.
+Environment variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, and `DB_POOL_SIZE`
+can override the defaults.
 
-You can change the values directly or set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD`
-environment variables.
+The pooled username is `learnon_app.adqarmjohxhpzcmtfubn`, and the database is
+`postgres`. TLS verifies the server certificate and hostname against
+`supabase/prod-ca-2021.crt`. Run commands from the repository root so the
+certificate and local configuration can be found.
+
+Schema changes are versioned in `supabase/migrations/`; Hibernate validates
+the schema at startup and does not change it. See
+[Supabase migration and operations](docs/SUPABASE.md) for provisioning,
+credential handling, testing, and rollback details.
 
 ## Run in development
 
@@ -135,6 +152,24 @@ The frontend build is written to Spring Boot's static resources. Run the JAR
 with `java -jar target/learnon-0.0.1-SNAPSHOT.jar` and open
 `http://localhost:8080`.
 
+When deploying the JAR elsewhere, provide `DB_PASSWORD` and copy
+`supabase/prod-ca-2021.crt` beneath the process working directory, or set
+`DB_URL` with an absolute `sslrootcert` path. The certificate is public; the
+database password must remain in the deployment's secret configuration.
+
+## Tests
+
+Run `mvn test` from the root for the H2-backed tests (PostgreSQL mode).
+For the same suite plus a real Postgres learning-content test on Windows:
+
+```powershell
+./scripts/test-postgres.ps1 -PostgresBin 'C:/Program Files/PostgreSQL/18/bin'
+```
+
+The script creates a separate loopback-only cluster, applies the checked-in
+migrations, tests PDF storage and quiz/progress behavior, and stops the cluster.
+It never runs the test suite against the hosted database.
+
 ## Endpoints
 
 ### Users
@@ -164,15 +199,8 @@ with `java -jar target/learnon-0.0.1-SNAPSHOT.jar` and open
 - `GET /api/modules/{moduleId}/file` (course owner or enrolled learner)
 
 PDF uploads must have a `.pdf` filename and PDF signature. Files are stored as
-database BLOBs; configure the upload limit with
+Postgres `bytea`; configure the upload limit with
 `learnon.upload.max-pdf-bytes` (default 20 MiB).
-
-For an existing MySQL database, enlarge the PDF column if an upload reports
-`Data too long for column 'file_data'`:
-
-```sql
-ALTER TABLE course_modules MODIFY COLUMN file_data LONGBLOB NULL;
-```
 
 ### Quizzes
 - `POST /api/courses/{courseId}/quizzes` (teacher; JSON quiz and question data)
