@@ -81,6 +81,13 @@ public class Course {
         this.teacher = teacher;
     }
 
+    public String getTeacherName() {
+        if (teacher == null) {
+            return null;
+        }
+        return (teacher.getFirstName() + " " + teacher.getLastName()).trim();
+    }
+
     public LocalDateTime getCreatedAt() {
         return createdAt;
     }

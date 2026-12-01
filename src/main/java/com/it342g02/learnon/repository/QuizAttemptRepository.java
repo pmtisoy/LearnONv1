@@ -3,8 +3,10 @@ package com.it342g02.learnon.repository;
 import com.it342g02.learnon.entity.QuizAttempt;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -19,4 +21,20 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
 
     @EntityGraph(attributePaths = {"quiz", "quiz.questions"})
     List<QuizAttempt> findByGradedAtIsNullAndQuiz_DueAtLessThanEqual(Instant dueAt);
+
+    @Query("""
+            select a.quiz.course.id as courseId, a.learner.id as learnerId, count(a) as total
+            from QuizAttempt a
+            where a.quiz.course.id in :courseIds and a.learner.id in :learnerIds
+                and a.quiz.dueAt <= :now
+            group by a.quiz.course.id, a.learner.id
+            """)
+    List<CompletedQuizCount> countCompletedQuizzes(
+            Collection<Long> courseIds, Collection<Long> learnerIds, Instant now);
+
+    interface CompletedQuizCount {
+        Long getCourseId();
+        Long getLearnerId();
+        long getTotal();
+    }
 }

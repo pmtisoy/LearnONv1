@@ -44,8 +44,8 @@ Security configuration is in `com.it342g02.learnon.config`.
 - Teachers can add titled text, link, and PDF modules to their courses.
 - PDF files are stored in MySQL with a 20 MB upload limit.
 - Quizzes have four choices per question and exactly one correct choice.
-- Learners can start one attempt per quiz, revise saved answers before the
-  deadline, and see their score and correct answers after the deadline.
+- Learners can start one attempt per quiz; answer changes save automatically
+  before the deadline, and scores and correct answers appear after grading.
 - Quiz attempts are graded by a scheduled backend task; reads and saves also
   grade due attempts so results are available even if the scheduled task has
   not run yet.
@@ -166,6 +166,13 @@ with `java -jar target/learnon-0.0.1-SNAPSHOT.jar` and open
 PDF uploads must have a `.pdf` filename and PDF signature. Files are stored as
 database BLOBs; configure the upload limit with
 `learnon.upload.max-pdf-bytes` (default 20 MiB).
+
+For an existing MySQL database, enlarge the PDF column if an upload reports
+`Data too long for column 'file_data'`:
+
+```sql
+ALTER TABLE course_modules MODIFY COLUMN file_data LONGBLOB NULL;
+```
 
 ### Quizzes
 - `POST /api/courses/{courseId}/quizzes` (teacher; JSON quiz and question data)
