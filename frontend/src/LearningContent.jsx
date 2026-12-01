@@ -1,187 +1,62 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCsrfToken, request } from "./api.js";
+import ModuleEditor from "./ModuleEditor.jsx";
+import QuizEditor from "./QuizEditor.jsx";
+import QuizAttempt from "./QuizAttempt.jsx";
+import { statusLabel } from "./CourseResults.jsx";
 
-const emptyQuestion = () => ({
-  prompt: "",
-  choices: ["", "", "", ""],
-  correctChoice: 1,
-});
-
+const emptyQuestion = () => ({ prompt: "", choices: ["", "", "", ""], correctChoice: 1 });
 function localDateTime(value) {
-  const date = value ? new Date(value) : new Date(Date.now() + 60 * 60 * 1000);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 16);
+  const date = value ? new Date(value) : new Date(Date.now() + 3600000);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-function answersForAttempt(attempt) {
-  return Object.fromEntries(
-    attempt.questions
-      .filter((question) => question.selectedChoice != null)
-      .map((question) => [question.id, question.selectedChoice]),
-  );
-}
-
-function answersKey(answers) {
-  return JSON.stringify(
-    Object.entries(answers).sort(([firstId], [secondId]) => Number(firstId) - Number(secondId)),
-  );
-}
-
-function LearningContent({ courseId, role, csrf: initialCsrf, onQuizProgressChange }) {
-  const [csrf, setCsrf] = useState(initialCsrf);
+export default function LearningContent({ courseId, role, csrf, onQuizProgressChange, archived = false, preview = false }) {
   const [modules, setModules] = useState([]);
   const [quizzes, setQuizzes] = useState([]);
   const [moduleDraft, setModuleDraft] = useState(null);
   const [quizDraft, setQuizDraft] = useState(null);
-  const [activeQuizId, setActiveQuizId] = useState(null);
-  const [attempt, setAttempt] = useState(null);
-  const [answers, setAnswers] = useState({});
-  const [savedAnswersKey, setSavedAnswersKey] = useState(null);
-  const [answerSaveStatus, setAnswerSaveStatus] = useState("saved");
+  const [activeQuiz, setActiveQuiz] = useState(null);
+  const [previewQuiz, setPreviewQuiz] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const attemptHeading = useRef(null);
-  const attemptTrigger = useRef(null);
+  const [notice, setNotice] = useState("");
+  const trigger = useRef(null);
+  const editor = useRef(null);
+  const canEdit = role === "TEACHER" && !archived && !preview;
+  const canComplete = role === "LEARNER" && !archived && !preview;
 
+  const loadContent = useCallback(async () => {
+    const [nextModules, nextQuizzes] = await Promise.all([
+      request(`/api/courses/${courseId}/modules`), request(`/api/courses/${courseId}/quizzes`),
+    ]);
+    setModules(nextModules); setQuizzes(nextQuizzes);
+  }, [courseId]);
   useEffect(() => {
-    if (activeQuizId !== null) {
-      attemptHeading.current?.focus();
-    }
-  }, [activeQuizId]);
+    let active = true;
+    Promise.all([request(`/api/courses/${courseId}/modules`), request(`/api/courses/${courseId}/quizzes`)])
+      .then(([nextModules, nextQuizzes]) => { if (active) { setModules(nextModules); setQuizzes(nextQuizzes); } })
+      .catch(reason => { if (active) setError(reason.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [courseId]);
+  useEffect(() => { if (moduleDraft || quizDraft) editor.current?.querySelector('input')?.focus(); }, [Boolean(moduleDraft), Boolean(quizDraft)]);
+  useEffect(() => {
+    const next = quizzes.map(quiz => new Date(quiz.dueAt).getTime()).filter(time => time > Date.now()).sort((a, b) => a - b)[0];
+    if (!next) return;
+    const timer = setTimeout(() => { loadContent().catch(reason => setError(reason.message)); onQuizProgressChange?.(); }, Math.min(next - Date.now() + 100, 2147483647));
+    return () => clearTimeout(timer);
+  }, [quizzes, loadContent, onQuizProgressChange]);
 
-  async function loadContent() {
-    try {
-      const [nextModules, nextQuizzes] = await Promise.all([
-        request(`/api/courses/${courseId}/modules`),
-        request(`/api/courses/${courseId}/quizzes`),
-      ]);
-      setModules(nextModules);
-      setQuizzes(nextQuizzes);
-      setError("");
-    } catch (loadError) {
-      setError(loadError.message || "Could not load course content.");
-    }
+  async function mutate(path, options) { return request(path, { ...options, csrf: csrf ?? await getCsrfToken() }); }
+  async function perform(action, message = "Changes saved.") {
+    if (busy) return;
+    setBusy(true); setError(""); setNotice("");
+    try { await action(); await loadContent(); setNotice(message); onQuizProgressChange?.(); }
+    catch (reason) { setError(reason.message); }
+    finally { setBusy(false); }
   }
-
-  useEffect(() => {
-    setCsrf(initialCsrf);
-  }, [initialCsrf]);
-
-  useEffect(() => {
-    loadContent();
-  }, [courseId, role]);
-
-  useEffect(() => {
-    if (!onQuizProgressChange) {
-      return undefined;
-    }
-
-    const deadlines = quizzes.map((quiz) => new Date(quiz.dueAt).getTime()).sort((a, b) => a - b);
-    let timer;
-    function scheduleNextDeadline() {
-      const deadline = deadlines.find((dueAt) => dueAt > Date.now());
-      if (deadline !== undefined) {
-        timer = window.setTimeout(() => {
-          if (Date.now() >= deadline) {
-            onQuizProgressChange();
-          }
-          scheduleNextDeadline();
-        }, Math.min(deadline - Date.now(), 2_147_483_647));
-      }
-    }
-
-    scheduleNextDeadline();
-    return () => window.clearTimeout(timer);
-  }, [quizzes, onQuizProgressChange]);
-
-  async function mutate(path, options = {}) {
-    const token = csrf ?? await getCsrfToken();
-    setCsrf(token);
-    return request(path, { ...options, csrf: token });
-  }
-
-  async function autoSaveAnswers(quizId, answerSnapshot) {
-    setBusy(true);
-    setAnswerSaveStatus("saving");
-    setError("");
-
-    try {
-      const updated = await mutate(`/api/quizzes/${quizId}/attempt`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          answers: Object.entries(answerSnapshot).map(([questionId, selectedChoice]) => ({
-            questionId: Number(questionId),
-            selectedChoice,
-          })),
-        }),
-      });
-      const persistedAnswers = answersForAttempt(updated);
-      const persistedKey = answersKey(persistedAnswers);
-      setAttempt(updated);
-      setSavedAnswersKey(persistedKey);
-
-      if (updated.graded && persistedKey !== answersKey(answerSnapshot)) {
-        setAnswers(persistedAnswers);
-        setAnswerSaveStatus("error");
-        setError("The deadline passed before your latest answers were saved. The saved answers will be graded.");
-        return;
-      }
-
-      setAnswerSaveStatus("saved");
-    } catch (saveError) {
-      setAnswerSaveStatus("error");
-      setError(saveError.message || "Could not automatically save your answers.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  useEffect(() => {
-    if (
-      role !== "LEARNER"
-      || activeQuizId === null
-      || !attempt
-      || attempt.graded
-      || savedAnswersKey === null
-    ) {
-      return undefined;
-    }
-
-    const answerSnapshot = { ...answers };
-    if (answersKey(answerSnapshot) === savedAnswersKey) {
-      setAnswerSaveStatus("saved");
-      return undefined;
-    }
-
-    if (Date.now() >= new Date(attempt.dueAt).getTime()) {
-      setAnswerSaveStatus("error");
-      setError("The deadline has passed; your latest answers could not be saved.");
-      return undefined;
-    }
-
-    setAnswerSaveStatus("pending");
-    setError("");
-    const timerId = window.setTimeout(() => {
-      autoSaveAnswers(activeQuizId, answerSnapshot);
-    }, 500);
-    return () => window.clearTimeout(timerId);
-  }, [activeQuizId, answers, attempt, role, savedAnswersKey]);
-
-  async function perform(action) {
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-      await loadContent();
-    } catch (actionError) {
-      setError(actionError.message || "The action could not be completed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function startModuleDraft(module = null) {
     setModuleDraft(module
       ? {
@@ -283,395 +158,63 @@ function LearningContent({ courseId, role, csrf: initialCsrf, onQuizProgressChan
     });
   }
 
-  async function openAttempt(quiz) {
-    setBusy(true);
-    setError("");
-    setSavedAnswersKey(null);
-    setAnswerSaveStatus("saved");
-    try {
-      const nextAttempt = quiz.attempted
-        ? await request(`/api/quizzes/${quiz.id}/attempt`)
-        : await mutate(`/api/quizzes/${quiz.id}/attempt`, { method: "POST" });
-      const nextAnswers = answersForAttempt(nextAttempt);
-      setActiveQuizId(quiz.id);
-      setAttempt(nextAttempt);
-      setAnswers(nextAnswers);
-      setSavedAnswersKey(answersKey(nextAnswers));
-      await loadContent();
-    } catch (attemptError) {
-      setError(attemptError.message || "Could not open this quiz attempt.");
-    } finally {
-      setBusy(false);
-    }
+
+  async function moveModule(index, direction) {
+    const ordered = [...modules];
+    [ordered[index], ordered[index + direction]] = [ordered[index + direction], ordered[index]];
+    const moved = modules[index];
+    await perform(async () => {
+      await mutate(`/api/courses/${courseId}/modules/order`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ moduleIds: ordered.map(module => module.id) }) });
+    }, `${moved.title} moved to position ${index + direction + 1}.`);
+    requestAnimationFrame(() => document.getElementById(`module-title-${moved.id}`)?.focus());
   }
 
-  async function refreshAttempt() {
-    setBusy(true);
-    try {
-      const updated = await request(`/api/quizzes/${activeQuizId}/attempt`);
-      const updatedAnswers = answersForAttempt(updated);
-      setAttempt(updated);
-      setAnswers(updatedAnswers);
-      setSavedAnswersKey(answersKey(updatedAnswers));
-      setAnswerSaveStatus("saved");
-      await loadContent();
-    } catch (loadError) {
-      setError(loadError.message || "Could not refresh the quiz result.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className={`learning-content${role === "LEARNER" ? " learner-content" : ""}`}>
-      {role === "TEACHER" && <h5>Learning content</h5>}
-      {error && <p className="alert alert-error" role="alert">{error}</p>}
-
-      <div className="learning-block">
-        <div className="learning-block-heading">
-          {role === "LEARNER" ? <h4>Lessons</h4> : <strong>Modules</strong>}
-          {role === "TEACHER" && (
-            <button type="button" className="text-button" onClick={() => startModuleDraft()}>
-              + Add module
-            </button>
-          )}
+  if (loading) return <p role="status">Loading lessons and quizzes…</p>;
+  return <section className={`learning-content${role === "LEARNER" ? " learner-content" : ""}`} aria-busy={busy}>
+    {error && <div><p className="alert alert-error" role="alert">{error}</p><button type="button" className="text-button" disabled={busy} onClick={() => perform(async () => {}, "Content refreshed.")}>Reload content</button></div>}
+    {notice && <p className="alert alert-success" role="status">{notice}</p>}
+    <div className="learning-block">
+      <div className="learning-block-heading"><h3>{role === "LEARNER" ? "Lessons" : "Modules"}</h3>{canEdit && <button type="button" className="text-button" disabled={busy} onClick={() => { setQuizDraft(null); startModuleDraft(); }}>+ Add module</button>}</div>
+      {modules.length === 0 && <p className="empty-inline">No lessons yet.</p>}
+      <ol className="module-list">{modules.map((module, index) => <li key={module.id}>
+        <details className="module-item learner-lesson" id={`module-${module.id}`} open={role === "TEACHER" ? true : undefined}>
+          <summary id={`module-title-${module.id}`}>{module.title}{module.completed && !preview && <span className="status-pill">Completed</span>}</summary>
+          {module.type === "TEXT" && <p className="module-text">{module.content}</p>}
+          {module.type === "LINK" && <a href={module.content} target="_blank" rel="noreferrer">Open learning link (new tab)</a>}
+          {module.type === "PDF" && <a href={`/api/modules/${module.id}/file`} target="_blank" rel="noreferrer">View {module.fileName} (new tab)</a>}
+          {canComplete && <button type="button" className="button button-secondary small-button" disabled={busy} aria-label={module.completed ? `Mark ${module.title} incomplete` : `Mark ${module.title} complete`} onClick={() => perform(async () => {
+            await mutate(`/api/modules/${module.id}/completion`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ completed: !module.completed }) });
+          }, module.completed ? "Lesson marked incomplete." : "Lesson completed.")}>{module.completed ? "Mark incomplete" : "Mark complete"}</button>}
+          {canEdit && <div className="editor-actions">
+            <button type="button" className="text-button" disabled={busy || index === 0} aria-label={`Move ${module.title} up`} onClick={() => moveModule(index, -1)}>↑ Up</button>
+            <button type="button" className="text-button" disabled={busy || index === modules.length - 1} aria-label={`Move ${module.title} down`} onClick={() => moveModule(index, 1)}>↓ Down</button>
+            <button type="button" className="text-button" disabled={busy} aria-label={`Edit ${module.title}`} onClick={() => { setQuizDraft(null); startModuleDraft(module); }}>Edit</button>
+            <button type="button" className="text-button danger-text" disabled={busy} aria-label={`Delete ${module.title}`} onClick={() => {
+              if (window.confirm(`Delete ${module.title}? This also removes its completion records.`)) perform(() => mutate(`/api/modules/${module.id}`, { method: "DELETE" }), "Module deleted.");
+            }}>Delete</button>
+          </div>}
+        </details>
+      </li>)}</ol>
+      {canEdit && moduleDraft && <div ref={editor}><ModuleEditor {...{ moduleDraft, setModuleDraft, saveModule, busy }} /></div>}
+    </div>
+    <div className="learning-block">
+      <div className="learning-block-heading"><h3>Quizzes</h3>{canEdit && <button type="button" className="text-button" disabled={busy} onClick={() => { setModuleDraft(null); startQuizDraft(); }}>+ Create quiz</button>}</div>
+      {quizzes.length === 0 && <p className="empty-inline">No quizzes yet.</p>}
+      {quizzes.map(quiz => <article className="quiz-item" key={quiz.id}>
+        <div><h4>{quiz.title}</h4><p className="quiz-meta">{quiz.questionCount} questions · Due {new Date(quiz.dueAt).toLocaleString()}</p>
+          {!preview && role === "LEARNER" && <p className="quiz-meta">{statusLabel(quiz.status || (quiz.graded ? 'GRADED' : quiz.attempted ? 'IN_PROGRESS' : Date.now() >= new Date(quiz.dueAt).getTime() ? 'MISSED' : 'NOT_STARTED'))}</p>}
         </div>
-        {modules.length === 0 && !moduleDraft && (
-          <p className="empty-inline">{role === "LEARNER" ? "No lessons yet." : "No modules yet."}</p>
-        )}
-        {modules.map((module) => (
-          role === "LEARNER" && module.type === "TEXT" ? (
-            <details className="module-item learner-lesson" key={module.id}>
-              <summary>{module.title}</summary>
-              <p className="module-text">{module.content}</p>
-            </details>
-          ) : (
-          <article className="module-item" key={module.id}>
-            <div className="module-heading">
-              <strong>{module.title}</strong>
-              {role === "TEACHER" && <span className="course-kicker">{module.type}</span>}
-              {role === "TEACHER" && (
-                <>
-                  <button type="button" className="text-button" onClick={() => startModuleDraft(module)}>
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="text-button danger-text"
-                    disabled={busy}
-                    onClick={() => perform(async () => {
-                      await mutate(`/api/modules/${module.id}`, { method: "DELETE" });
-                    })}
-                  >
-                    Delete
-                  </button>
-                </>
-              )}
-            </div>
-            {module.type === "TEXT" && <p className="module-text">{module.content}</p>}
-            {module.type === "LINK" && (
-              <a href={module.content} target="_blank" rel="noreferrer">
-                Open learning link
-              </a>
-            )}
-            {module.type === "PDF" && (
-              <a href={`/api/modules/${module.id}/file`} target="_blank" rel="noreferrer">
-                View {module.fileName}
-              </a>
-            )}
-          </article>
-          )
-        ))}
-
-        {role === "TEACHER" && moduleDraft && (
-          <form className="learning-form" onSubmit={saveModule}>
-            <label className="field">
-              <span>Lesson title</span>
-              <input
-                value={moduleDraft.title}
-                onChange={(event) => setModuleDraft({ ...moduleDraft, title: event.target.value })}
-                required
-                maxLength="150"
-              />
-            </label>
-            <label className="field">
-              <span>Content type</span>
-              <select
-                value={moduleDraft.type}
-                onChange={(event) => setModuleDraft({
-                  ...moduleDraft,
-                  type: event.target.value,
-                  content: "",
-                })}
-              >
-                <option value="TEXT">Plain text</option>
-                <option value="LINK">Web link</option>
-                <option value="PDF">PDF upload</option>
-              </select>
-            </label>
-            {moduleDraft.type === "PDF" ? (
-              <label className="field">
-                <span>PDF file (maximum 20 MB){moduleDraft.fileName ? ` — current: ${moduleDraft.fileName}` : ""}</span>
-                <input name="file" type="file" accept="application/pdf,.pdf" required={!moduleDraft.fileName} />
-              </label>
-            ) : moduleDraft.type === "LINK" ? (
-              <label className="field">
-                <span>Web address</span>
-                <input
-                  type="url"
-                  value={moduleDraft.content}
-                  onChange={(event) => setModuleDraft({ ...moduleDraft, content: event.target.value })}
-                  placeholder="https://example.com/lesson"
-                  required
-                />
-              </label>
-            ) : (
-              <label className="field">
-                <span>Lesson text</span>
-                <textarea
-                  rows="4"
-                  value={moduleDraft.content}
-                  onChange={(event) => setModuleDraft({ ...moduleDraft, content: event.target.value })}
-                  required
-                />
-              </label>
-            )}
-            <div className="editor-actions">
-              <button className="button button-primary small-button" disabled={busy}>
-                {moduleDraft.id ? "Save module" : "Add module"}
-              </button>
-              <button type="button" className="button button-secondary small-button" onClick={() => setModuleDraft(null)}>
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
-
-      <div className="learning-block">
-        <div className="learning-block-heading">
-          {role === "LEARNER" ? <h4>Quizzes</h4> : <strong>Quizzes</strong>}
-          {role === "TEACHER" && (
-            <button type="button" className="text-button" onClick={() => startQuizDraft()}>
-              + Create quiz
-            </button>
-          )}
-        </div>
-        {quizzes.length === 0 && !quizDraft && <p className="empty-inline">No quizzes yet.</p>}
-        {quizzes.map((quiz) => (
-          <article className="quiz-item" key={quiz.id}>
-            <div>
-              <strong>{quiz.title}</strong>
-              <p className="quiz-meta">
-                {quiz.questionCount} questions · Due {new Date(quiz.dueAt).toLocaleString()}
-              </p>
-              {role === "LEARNER" && !quiz.attempted && <p className="quiz-meta">One attempt</p>}
-            </div>
-            {role === "TEACHER" ? (
-              <div className="course-actions">
-                <button type="button" className="text-button" disabled={busy} onClick={() => startQuizDraft(quiz)}>
-                  Edit
-                </button>
-                <button type="button" className="text-button danger-text" disabled={busy} onClick={() => deleteQuiz(quiz.id)}>
-                  Delete
-                </button>
-              </div>
-            ) : (
-              <div className="quiz-learner-actions">
-                {quiz.graded && <strong>Score: {quiz.score}/{quiz.totalQuestions}</strong>}
-                <button
-                  type="button"
-                  className="button button-secondary small-button"
-                  disabled={busy || activeQuizId !== null || (!quiz.attempted && Date.now() >= new Date(quiz.dueAt).getTime())}
-                  onClick={(event) => {
-                    attemptTrigger.current = event.currentTarget;
-                    openAttempt(quiz);
-                  }}
-                >
-                  {quiz.attempted ? "View attempt" : Date.now() >= new Date(quiz.dueAt).getTime() ? "Closed" : "Start quiz"}
-                </button>
-              </div>
-            )}
-          </article>
-        ))}
-
-        {role === "TEACHER" && quizDraft && (
-          <form className="learning-form quiz-editor" onSubmit={saveQuiz}>
-            <label className="field">
-              <span>Quiz title</span>
-              <input
-                value={quizDraft.title}
-                onChange={(event) => setQuizDraft({ ...quizDraft, title: event.target.value })}
-                maxLength="150"
-                required
-              />
-            </label>
-            <label className="field">
-              <span>Due date and time (your local time)</span>
-              <input
-                type="datetime-local"
-                value={quizDraft.dueAt}
-                onChange={(event) => setQuizDraft({ ...quizDraft, dueAt: event.target.value })}
-                required
-              />
-            </label>
-            {quizDraft.questions.map((question, questionIndex) => (
-              <fieldset className="question-editor" key={questionIndex}>
-                <legend>Question {questionIndex + 1}</legend>
-                <label className="field">
-                  <span>Question</span>
-                  <textarea
-                    value={question.prompt}
-                    onChange={(event) => updateQuestion(questionIndex, { prompt: event.target.value })}
-                    required
-                  />
-                </label>
-                {question.choices.map((choice, choiceIndex) => (
-                  <label className="choice-editor" key={choiceIndex}>
-                    <input
-                      type="radio"
-                      name={`correct-${questionIndex}`}
-                      checked={question.correctChoice === choiceIndex + 1}
-                      onChange={() => updateQuestion(questionIndex, { correctChoice: choiceIndex + 1 })}
-                      aria-label={`Choice ${choiceIndex + 1} is correct`}
-                    />
-                    <span>Choice {choiceIndex + 1}</span>
-                    <input
-                      value={choice}
-                      onChange={(event) => {
-                        const choices = [...question.choices];
-                        choices[choiceIndex] = event.target.value;
-                        updateQuestion(questionIndex, { choices });
-                      }}
-                      maxLength="500"
-                      required
-                    />
-                  </label>
-                ))}
-                {quizDraft.questions.length > 1 && (
-                  <button
-                    type="button"
-                    className="text-button danger-text"
-                    onClick={() => setQuizDraft({
-                      ...quizDraft,
-                      questions: quizDraft.questions.filter((_, index) => index !== questionIndex),
-                    })}
-                  >
-                    Remove question
-                  </button>
-                )}
-              </fieldset>
-            ))}
-            <button
-              type="button"
-              className="button button-secondary small-button"
-              onClick={() => setQuizDraft({
-                ...quizDraft,
-                questions: [...quizDraft.questions, emptyQuestion()],
-              })}
-            >
-              + Add question
-            </button>
-            <div className="editor-actions">
-              <button className="button button-primary small-button" disabled={busy}>
-                {quizDraft.id ? "Save quiz" : "Create quiz"}
-              </button>
-              <button type="button" className="button button-secondary small-button" onClick={() => setQuizDraft(null)}>
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-
-        {role === "LEARNER" && activeQuizId && attempt && (
-          <div className="learning-form attempt-form">
-            <div className="module-heading">
-              <h4 ref={attemptHeading} tabIndex={-1}>{attempt.title}</h4>
-              <button
-                type="button"
-                className="text-button"
-                disabled={answerSaveStatus === "pending" || answerSaveStatus === "saving"}
-                onClick={() => {
-                  setActiveQuizId(null);
-                  setAttempt(null);
-                  setAnswers({});
-                  setSavedAnswersKey(null);
-                  setAnswerSaveStatus("saved");
-                  requestAnimationFrame(() => attemptTrigger.current?.focus());
-                }}
-              >
-                Close
-              </button>
-            </div>
-            <p className="quiz-meta">
-              Due {new Date(attempt.dueAt).toLocaleString()}
-            </p>
-            {attempt.graded ? (
-              <p className="quiz-result" role="status">
-                Result: {attempt.score}/{attempt.totalQuestions}. Correct answers are shown below.
-              </p>
-            ) : Date.now() >= new Date(attempt.dueAt).getTime() ? (
-              <div>
-                <p className="quiz-result" role="status">
-                  The deadline has passed. Your saved answers are being checked.
-                </p>
-                <button type="button" className="button button-secondary small-button" disabled={busy} onClick={refreshAttempt}>
-                  Check results
-                </button>
-              </div>
-            ) : (
-              <p className="quiz-meta">Your answers save automatically. You can revise them until the deadline.</p>
-            )}
-            {attempt.questions.map((question, index) => (
-              <fieldset className="attempt-question" key={question.id}>
-                <legend>{index + 1}. {question.prompt}</legend>
-                {question.choices.map((choice, choiceIndex) => {
-                  const choiceNumber = choiceIndex + 1;
-                  const isCorrect = attempt.graded && question.correctChoice === choiceNumber;
-                  const wasSelected = question.selectedChoice === choiceNumber;
-                  return (
-                    <label className={`attempt-choice${isCorrect ? " choice-correct" : ""}${attempt.graded && wasSelected && !isCorrect ? " choice-wrong" : ""}`} key={choiceIndex}>
-                      <input
-                        type="radio"
-                        name={`answer-${question.id}`}
-                        value={choiceNumber}
-                        checked={answers[question.id] === choiceNumber}
-                        disabled={busy || attempt.graded || Date.now() >= new Date(attempt.dueAt).getTime()}
-                        onChange={() => setAnswers({ ...answers, [question.id]: choiceNumber })}
-                      />
-                      <span>{choice}</span>
-                      {isCorrect && <strong>Correct answer</strong>}
-                      {attempt.graded && wasSelected && !isCorrect && <strong>Your answer</strong>}
-                    </label>
-                  );
-                })}
-              </fieldset>
-            ))}
-            {!attempt.graded && Date.now() < new Date(attempt.dueAt).getTime() && (
-              <div className="editor-actions">
-                <p className="quiz-meta" role="status" aria-live="polite">
-                  {answerSaveStatus === "pending" && "Answer changes will save shortly."}
-                  {answerSaveStatus === "saving" && "Saving answers..."}
-                  {answerSaveStatus === "saved" && "All answers saved."}
-                  {answerSaveStatus === "error" && "Your latest answer changes are not saved."}
-                </p>
-                {answerSaveStatus === "error" && (
-                  <button
-                    type="button"
-                    className="button button-secondary small-button"
-                    disabled={busy}
-                    onClick={() => autoSaveAnswers(activeQuizId, { ...answers })}
-                  >
-                    Retry save
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </section>
-  );
+        {canEdit ? <div className="course-actions">
+          <button type="button" className="text-button" disabled={busy} aria-label={`Edit ${quiz.title}`} onClick={() => { setModuleDraft(null); startQuizDraft(quiz); }}>Edit</button>
+          <button type="button" className="text-button danger-text" disabled={busy} aria-label={`Delete ${quiz.title}`} onClick={() => { if (window.confirm(`Delete ${quiz.title}?`)) deleteQuiz(quiz.id); }}>Delete</button>
+        </div> : preview ? <button type="button" className="text-button" disabled={busy} onClick={() => perform(async () => { setPreviewQuiz(await request(`/api/quizzes/${quiz.id}`)); }, "Quiz preview opened.")}>Preview questions</button> : role === "LEARNER" && <div className="quiz-learner-actions">
+          {quiz.graded && <strong>Score: {quiz.score}/{quiz.totalQuestions}</strong>}
+          <button type="button" className="button button-secondary small-button" disabled={busy || Boolean(activeQuiz) || (!quiz.attempted && (archived || Date.now() >= new Date(quiz.dueAt).getTime()))} onClick={event => { trigger.current = event.currentTarget; setActiveQuiz(quiz); }}>{quiz.attempted ? "View attempt" : archived ? "Read only" : Date.now() >= new Date(quiz.dueAt).getTime() ? "Closed" : "Start quiz"}</button>
+        </div>}
+      </article>)}
+      {canEdit && quizDraft && <div ref={editor}><QuizEditor {...{ quizDraft, setQuizDraft, saveQuiz, updateQuestion, emptyQuestion, busy }} /></div>}
+      {activeQuiz && <QuizAttempt key={activeQuiz.id} quiz={activeQuiz} csrf={csrf} archived={archived} onProgress={() => { loadContent().catch(reason => setError(reason.message)); onQuizProgressChange?.(); }} onClose={() => { setActiveQuiz(null); requestAnimationFrame(() => trigger.current?.focus()); }} />}
+      {previewQuiz && <section className="learning-form"><h4>{previewQuiz.title}</h4><p>Preview only. Learners answer these questions in their own attempt.</p>{previewQuiz.questions.map((question, index) => <fieldset className="attempt-question" disabled key={question.id ?? index}><legend>{index + 1}. {question.prompt}</legend>{question.choices.map((choice, i) => <label className="attempt-choice" key={i}><input type="radio" name={`preview-${index}`} />{choice}</label>)}</fieldset>)}<button type="button" className="text-button" onClick={() => setPreviewQuiz(null)}>Close preview</button></section>}
+    </div>
+  </section>;
 }
-
-export default LearningContent;
