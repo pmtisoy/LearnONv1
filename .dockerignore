@@ -1,0 +1,13 @@
+# Only the Maven project, Java source and public CA enter the build context.
+**
+!Dockerfile
+!pom.xml
+!src/
+!src/**
+!supabase/
+!supabase/prod-ca-2021.crt
+# Never include local configuration or generated frontend assets.
+**/.env*
+**/env.properties
+**/.env.properties
+src/main/resources/static/

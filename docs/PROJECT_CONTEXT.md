@@ -369,8 +369,9 @@ the root `AGENTS.md`. Documentation-only updates do not need application builds.
 
 - Schema SQL is versioned in `supabase/migrations/`. Hibernate validates it;
   an administrative connection applies changes. The backend role has DML only.
-- No CI workflow, container setup, deployment manifest, or OpenAPI
-  specification is checked in at this snapshot.
+- A root Dockerfile and .dockerignore package the Java API for separate Render hosting.
+  See [deployment instructions](DEPLOYMENT.md) for secrets, the Vercel proxy and verification.
+  No CI workflow, Render deployment manifest, or OpenAPI specification is checked in.
 - The migration started with an empty Supabase database. A later MySQL import
   must handle PDF bytes, timestamp semantics, existing IDs/identity sequences,
   and any legacy plaintext passwords separately.
