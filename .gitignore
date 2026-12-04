@@ -11,3 +11,10 @@ frontend/dist/
 frontend/test-results/
 frontend/playwright-report/
 src/main/resources/static/
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/**/build/
+mobile/android/**/*.jks
+mobile/android/**/*.keystore
+.gradle-user/
+mobile/android/.signing/

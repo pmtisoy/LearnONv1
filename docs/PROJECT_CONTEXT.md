@@ -82,6 +82,15 @@ library, global state library, UI component framework, or separate Node server.
 
 ## Repository map
 
+An independent learner Android app lives in mobile/android. It caches enrolled
+course text/PDF lessons, reserves existing quiz attempts online, persists offline
+drafts/completions in account-scoped SQLite and synchronizes through the existing
+session/CSRF API. Android JobScheduler runs a durable connectivity-constrained
+outbox. Quiz final submissions must reach the server before dueAt; there is no
+late-sync grace or server schema change. See [Android guide](../mobile/android/README.md)
+for build, storage, verification and device-test limitations. The Vercel frontend
+and teacher workflow are unchanged.
+
 Java paths below are relative to `src/main/java/com/it342g02/learnon/`.
 
 | File or directory | Responsibility |
