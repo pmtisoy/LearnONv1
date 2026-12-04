@@ -26,6 +26,7 @@ Configure these variables privately in Render before deploying:
 | DB_PASSWORD | Existing learnon_app role password from local .env.properties |
 | SERVER_FORWARD_HEADERS_STRATEGY | framework |
 | SERVER_SERVLET_SESSION_COOKIE_SECURE | true |
+| SPRING_DATASOURCE_HIKARI_INITIALIZATION_FAIL_TIMEOUT | 60000 |
 
 DB_PASSWORD is a Postgres role password, not a Supabase API key.
 Do not commit it. The existing application defaults supply the session-pooler URL
@@ -39,8 +40,20 @@ A 401 from /api/auth/me before login is expected.
 
 ## Connect Vercel after the backend is live
 
-The backend URL is not known until Render creates the service. Once available,
-create frontend/vercel.json (Vercel's root directory is frontend):
+The backend is live at https://learnonv1.onrender.com. The checked-in
+frontend/vercel.json routes /api requests there. Keep Vercel's root directory
+set to frontend and redeploy after pushing this configuration.
+
+Render startup initially failed during the TLS handshake. The first attempt
+spent several seconds initializing Java TLS; with the 60-second Hikari startup
+retry window, a later connection succeeded. Certificate verification remains
+enabled and no TLS version override or handshake debug logging is required.
+The public /api/auth/csrf endpoint returned HTTP 200 with a CSRF token after
+deployment. Full login through Vercel still needs verification after the rewrite
+is deployed.
+
+For a different backend service, update frontend/vercel.json
+(Vercel's root directory is frontend):
 
 ```json
 {
