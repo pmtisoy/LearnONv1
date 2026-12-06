@@ -19,6 +19,7 @@ async function mockApi(page, role = 'LEARNER', archived = false) {
     calls.push({ path, method: req.method(), body });
     let data;
     if (path === '/api/auth/csrf') data = { headerName: 'X-CSRF-TOKEN', token: 'demo' };
+    else if (path === '/api/notifications') data = [];
     else if (path === '/api/auth/me') data = user;
     else if (path === '/api/courses/owned' || path === '/api/courses/published') data = [course];
     else if (path === '/api/enrollments/user/2' || path === '/api/enrollments/course/1') data = [{ id: 5, user, course }];
@@ -176,4 +177,61 @@ test('archived learner content is read only', async ({ page }) => {
   await page.getByRole('button', { name: 'View attempt' }).click();
   await expect(page.getByLabel('First answer', { exact: true })).toBeDisabled();
   expect(calls.some(c => c.method !== 'GET')).toBeFalsy();
+});
+
+
+test('display preferences persist and course search filters the catalog', async ({ page }) => {
+  await mockApi(page);
+  await page.goto('/');
+  await page.getByText('Display', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('dark');
+  await page.getByRole('combobox', { name: 'Text size', exact: true }).selectOption('larger');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.screenshot({ path: '../target/web-dark-desktop.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: '../target/web-dark-narrow.png', fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-text-size', 'larger');
+  await page.getByRole('searchbox', { name: 'Search courses' }).fill('no matching course');
+  await expect(page.getByText('No courses match your filters.')).toBeVisible();
+  await expect(page.getByRole('link', { name: /Learning together/ })).toHaveCount(0);
+});
+
+test('quiz author can keep two populated choices or add up to six', async ({ page }) => {
+  const { calls } = await mockApi(page, 'TEACHER');
+  await page.route('**/api/courses/1/quizzes', async route => {
+    if (route.request().method() === 'POST') {
+      calls.push({ path: '/api/courses/1/quizzes', method: 'POST', body: route.request().postDataJSON() });
+      return route.fulfill({ json: {} });
+    }
+    await route.fallback();
+  });
+  await page.goto('/#/teacher/courses/1/content');
+  await page.getByRole('button', { name: '+ Create quiz' }).click();
+  await page.getByLabel('Quiz title (required)').fill('True or false');
+  await page.getByLabel('Due date and time').fill('2099-12-31T23:00');
+  await page.getByLabel('Question', { exact: true }).fill('Is this true?');
+  await page.getByLabel('Choice 1', { exact: true }).fill('True');
+  await page.getByLabel('Choice 2', { exact: true }).fill('False');
+  await page.getByRole('button', { name: '+ Add another choice' }).click();
+  await page.getByRole('button', { name: '+ Add another choice' }).click();
+  await expect(page.getByRole('button', { name: '+ Add another choice' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Create quiz', exact: true }).click();
+  await expect.poll(() => calls.some(c => c.method === 'POST' && c.body?.title === 'True or false')).toBeTruthy();
+  expect(calls.find(c => c.method === 'POST' && c.body?.title === 'True or false').body.questions[0].choices).toEqual(['True', 'False', '', '', '', '']);
+});
+
+test('all four elapsed reminders display and can be marked read', async ({ page }) => {
+  await mockApi(page);
+  let read = false;
+  await page.route('**/api/notifications**', route => {
+    if (route.request().method() === 'PUT') { read = true; return route.fulfill({ status: 204 }); }
+    return route.fulfill({ json: [1, 6, 12, 24].map(hours => ({ key: `reminder-${hours}`, type: 'QUIZ_DEADLINE', courseId: 1, courseTitle: 'Learning together', quizTitle: 'Quiz', hoursBefore: hours, scheduledAt: new Date().toISOString(), dueAt: new Date().toISOString(), read })) });
+  });
+  await page.goto('/');
+  await page.getByText(/Notifications & reminders/).click();
+  for (const hours of [1, 6, 12, 24]) await expect(page.getByText(`Quiz: ${hours}-hour reminder`, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Mark all read' }).click();
+  await expect(page.getByText('0 unread')).toBeVisible();
 });

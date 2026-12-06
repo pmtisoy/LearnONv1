@@ -166,15 +166,19 @@ public class QuizService {
         for (AnswerInput input : inputs) {
             if (input == null || input.questionId() == null
                     || input.selectedChoice() == null
-                    || input.selectedChoice() < 1 || input.selectedChoice() > 4
+                    || input.selectedChoice() < 1 || input.selectedChoice() > 6
                     || !answeredQuestionIds.add(input.questionId())) {
                 throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST, "Answers must select one of four choices per question.");
+                        HttpStatus.BAD_REQUEST, "Select one of the available choices for each question.");
             }
             QuizQuestion question = questionsById.get(input.questionId());
             if (question == null) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST, "An answer references a question outside this quiz.");
+            }
+            if (input.selectedChoice() > question.getChoices().size()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "The selected choice does not exist for this question.");
             }
             QuizAnswer answer = new QuizAnswer();
             answer.setQuestion(question);
@@ -249,23 +253,37 @@ public class QuizService {
                     || questionInput.prompt() == null
                     || questionInput.prompt().isBlank()
                     || questionInput.choices() == null
-                    || questionInput.choices().size() != 4
-                    || questionInput.choices().stream().anyMatch(
-                            choice -> choice == null || choice.isBlank() || choice.length() > 500)
+                    || questionInput.choices().size() < 2 || questionInput.choices().size() > 6
+                    || questionInput.choices().stream().anyMatch(choice -> choice != null && choice.trim().length() > 500)
                     || questionInput.correctChoice() == null
                     || questionInput.correctChoice() < 1
-                    || questionInput.correctChoice() > 4) {
+                    || questionInput.correctChoice() > questionInput.choices().size()) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "Each question needs text, exactly four choices, and one correct choice.");
+                        "Each question needs text, two to six choices, and one populated correct choice.");
+            }
+            List<String> choices = new ArrayList<>();
+            int correct = 0;
+            for (int i = 0; i < questionInput.choices().size(); i++) {
+                String choice = questionInput.choices().get(i);
+                if (choice != null && !choice.isBlank()) {
+                    choices.add(choice.trim());
+                    if (i + 1 == questionInput.correctChoice()) correct = choices.size();
+                }
+            }
+            if (choices.size() < 2 || correct == 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Populate at least two choices and select a nonblank correct answer.");
             }
             QuizQuestion question = new QuizQuestion();
             question.setPrompt(questionInput.prompt().trim());
-            question.setChoice1(questionInput.choices().get(0).trim());
-            question.setChoice2(questionInput.choices().get(1).trim());
-            question.setChoice3(questionInput.choices().get(2).trim());
-            question.setChoice4(questionInput.choices().get(3).trim());
-            question.setCorrectChoice(questionInput.correctChoice());
+            question.setChoice1(choices.get(0));
+            question.setChoice2(choices.get(1));
+            question.setChoice3(choices.size() > 2 ? choices.get(2) : null);
+            question.setChoice4(choices.size() > 3 ? choices.get(3) : null);
+            question.setChoice5(choices.size() > 4 ? choices.get(4) : null);
+            question.setChoice6(choices.size() > 5 ? choices.get(5) : null);
+            question.setCorrectChoice(correct);
             questions.add(question);
         }
 
@@ -367,11 +385,7 @@ public class QuizService {
         return new QuestionView(
                 question.getId(),
                 question.getPrompt(),
-                List.of(
-                        question.getChoice1(),
-                        question.getChoice2(),
-                        question.getChoice3(),
-                        question.getChoice4()),
+                question.getChoices(),
                 selectedChoice,
                 correctChoice,
                 correct);

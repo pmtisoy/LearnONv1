@@ -1904,3 +1904,37 @@ p {
   .results-table th, .results-table td { padding: 10px; min-width: 120px; }
   .teacher-editor .quiz-item { flex-wrap: wrap; }
 }
+
+/* Web display preferences and proposed learning tools. */
+.display-preferences { position: relative; margin-left: auto; margin-right: 1.5rem; }
+.display-preferences summary, .notifications-panel summary { cursor: pointer; font-weight: 700; }
+.display-options { position: absolute; right: 0; top: 2rem; z-index: 20; min-width: 210px; padding: 1rem; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px #17251e20; }
+.notifications-panel { margin-bottom: 1.5rem; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.notification-list { padding: 0; list-style: none; max-height: 32rem; overflow-y: auto; }
+.notification-list li { padding: 1rem 0; border-top: 1px solid var(--line); display: grid; gap: .5rem; overflow-wrap: anywhere; }
+.notification-list a { color: var(--green-dark); }
+.notification-read { opacity: .75; }
+.catalog-filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 1rem; margin-bottom: 1.5rem; }
+.quiz-analytics { padding-block: 1.5rem; }
+.quiz-analytics h5 { font-size: 1rem; }
+:root[data-text-size="large"] { font-size: 18px; }
+:root[data-text-size="larger"] { font-size: 20px; }
+/* Existing small fixed-size labels scale with the reader's selected size too. */
+:root[data-text-size="large"] :is(p, label, input, textarea, select, button, td, th, .progress-caption, .learner-course-link span) { font-size: max(1rem, 16px); }
+:root[data-text-size="larger"] :is(p, label, input, textarea, select, button, td, th, .progress-caption, .learner-course-link span) { font-size: max(1rem, 18px); }
+:root[data-theme="dark"] { color-scheme: dark; background: #111b17; color: #edf4ef; --ink: #edf4ef; --muted: #b3c4b9; --line: #40564a; --green: #a0d8b4; --green-dark: #b3e9c6; --green-soft: #294337; }
+:root[data-theme="dark"] :is(.auth-card, .dashboard-section, .course-editor, .learning-form, .question-editor, .attempt-question, .learner-course-link, .course-progress-panel, .course-enrollment-panel, .notifications-panel, .display-options, .learner-account[open], .module-item, .quiz-card, .results-panel) { background: #1b2c23; color: #edf4ef; border-color: var(--line); }
+:root[data-theme="dark"] :is(input, textarea, select, .button-secondary) { background: #15231c; color: #edf4ef; border-color: #718d7b; }
+:root[data-theme="dark"] :is(.button-primary) { background: #a0d8b4; color: #10271b; }
+:root[data-theme="dark"] :is(h1,h2,h3,h4,h5,label,legend,.brand,.brand-on,.account-name,.course-description,.story-copy) { color: #edf4ef; }
+:root[data-theme="dark"] :is(.story-panel, .quote-card, .status-pill, .count-pill, .results-table th) { background: #294337; color: #edf4ef; }
+:root[data-theme="dark"] :is(.alert-error) { background: #482c2c; color: #ffdbd5; }
+:root[data-theme="dark"] :is(.alert-success) { background: #264231; color: #d5ffe1; }
+@media (max-width: 700px) { .catalog-filters { grid-template-columns: 1fr; } .display-preferences { margin-right: .6rem; } .topbar { flex-wrap: wrap; height: auto; min-height: 94px; gap: .5rem; padding-block: 1rem; } }
+
+:root[data-theme="dark"] :is(.form-panel, .learner-account-panel, .profile-card, .learning-content, .quiz-item, .course-card, .teacher-course-card, .attempt-question, .module-item, .empty-state) { background: #1b2c23; color: #edf4ef; border-color: var(--line); }
+:root[data-theme="dark"] :is(p, small, .field, .checkbox-field, .profile-details, .profile-details strong, .profile-details span, .quiz-meta, .quiz-result, .attempt-choice, .results-table caption, .results-table small, .course-navigation a, .learner-course-link strong, .learner-course-link span, .role-picker, .empty-state, .progress-caption, .progress-label, .learning-block-heading > strong, .quiz-item > div:first-child > strong) { color: #c7d9ce; }
+:root[data-theme="dark"] .course-navigation a[aria-current="page"], :root[data-theme="dark"] .attempt-choice:has(input:checked) { background: #294337; color: #edf4ef; }
+:root[data-theme="dark"] .choice-editor input:not([type="radio"]) { color: #edf4ef; }
+:root[data-theme="dark"] .danger-text, :root[data-theme="dark"] .attempt-choice.choice-wrong strong { color: #ffb8a8; }
+:root[data-theme="dark"] .story-panel h1 em { color: #b3e9c6; }

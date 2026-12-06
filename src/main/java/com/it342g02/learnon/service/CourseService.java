@@ -88,6 +88,7 @@ public class CourseService {
         Course course = requireActiveTeacherOwnedCourse(id, email);
         course.setTitle(updatedCourse.getTitle());
         course.setDescription(updatedCourse.getDescription());
+        course.setCategory(updatedCourse.getCategory());
         course.setPublished(updatedCourse.isPublished());
         return courseRepository.save(course);
     }

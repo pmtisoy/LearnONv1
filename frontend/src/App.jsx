@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { getCsrfToken, request, SESSION_EXPIRED_MESSAGE } from "./api.js";
 import LearnerDashboard from "./LearnerDashboard.jsx";
+import DisplayPreferences from "./DisplayPreferences.jsx";
+import NotificationsPanel from "./NotificationsPanel.jsx";
 import TeacherDashboard from "./TeacherDashboard.jsx";
 
 function getCourseIdFromHash() {
@@ -327,6 +329,7 @@ function App() {
           <BrandMark />
           <span>learn<span className="brand-on">on</span></span>
         </a>
+        <DisplayPreferences />
         {user ? (
           <details className="learner-account">
             <summary>Account</summary>
@@ -344,10 +347,10 @@ function App() {
         {!user && <div className="story-panel">
           <div className="story-content">
             <div className="eyebrow"><span className="eyebrow-dot" /> YOUR NEXT CHAPTER</div>
-            <h1>Curiosity looks good <em>on you.</em></h1>
+            <h1>Keep Going and <em>Learn On!</em></h1>
             <p className="story-copy">
               Make room for new ideas, useful skills, and the kind of progress
-              that adds up.
+              that adds up. Even while offline, you can continue to access learning materials and progress through online courses.
             </p>
             <div className="quote-card">
               <span className="quote-mark">“</span>
@@ -399,6 +402,7 @@ function App() {
                   onQuizProgressChange={refreshDashboard}
                 />
               ) : (
+                <><NotificationsPanel csrf={csrf} refreshToken={dashboardRefresh} />
                 <LearnerDashboard
                   dashboard={dashboard}
                   selectedCourseId={selectedCourseId}
@@ -406,7 +410,7 @@ function App() {
                   submitting={submitting}
                   csrf={csrf}
                   onQuizProgressChange={refreshDashboard}
-                />
+                /></>
               )}
             </div>
           ) : (

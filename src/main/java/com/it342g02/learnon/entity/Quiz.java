@@ -71,6 +71,7 @@ public class Quiz {
     public Instant getDueAt() {
         return dueAt;
     }
+    public Instant getCreatedAt() { return createdAt; }
 
     public void setDueAt(Instant dueAt) {
         this.dueAt = dueAt;

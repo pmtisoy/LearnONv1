@@ -3,6 +3,7 @@ package com.it342g02.learnon.entity;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 
 @Entity
@@ -19,6 +20,13 @@ public class Course {
 
     @Column(columnDefinition = "TEXT")
     private String description;
+
+    @Size(max = 80)
+    @Column(length = 80)
+    private String category;
+
+    public String getCategory() { return category; }
+    public void setCategory(String value) { category = value == null || value.isBlank() ? null : value.trim(); }
 
     @Column(nullable = false)
     private boolean published = false;

@@ -403,3 +403,45 @@ When updating this guide, verify claims against current implementation and
 tests, update the source snapshot, and distinguish observed behavior from
 proposals. Do not infer architectural rationale that is not recorded in source
 or existing documentation.
+
+
+## Web proposed requirements increment (2026-12-07)
+
+Branch `feat/web-proposed-requirements` adds the following web-only features:
+
+- N1: quiz questions accept 2–6 populated choices; the editor starts with four
+  fields and allows two more. Blank fields are compacted in order and the correct
+  answer index is remapped on the server. Two choices support True/False.
+- N2: owner-only question analytics at `GET /api/quizzes/{id}/analytics`, after
+  the deadline. Counts include all graded attempts (including unfinished due
+  attempts); never-started learners are excluded. Unanswered questions count
+  toward the percentage denominator.
+- N3: one collapsible learner notifications/reminders panel. In-app only, with
+  all elapsed 24/12/6/1-hour stages and graded-result notices. Events are derived
+  on read, so a sleeping server catches up. Stages before enrollment or quiz
+  creation are excluded. Submission stops later stages; archived courses omit
+  reminders. Prior reminders remain visible after the deadline. Deadline changes
+  replace derived reminder keys. Read receipts persist per user, under session
+  authentication and CSRF-protected PUT `/api/notifications/read` and `/read-all`.
+- N4: optional course category (80 characters), catalog keyword/category filters,
+  and enrolled/available views. Search includes title, description and teacher.
+- N6: system/light/dark display preference and three text sizes, saved locally.
+- N9: external web/video links only; no embeds or video uploads.
+- S7 lesson editing/reordering and S9 responsive web already exist and are kept.
+- N5, N7, N8 and N10 are excluded. Android is outside this increment.
+
+The landing headline is “Keep Going and Learn On!” and includes the exact
+requested offline sentence as future-facing copy. This increment does not add
+web offline storage, offline progress or offline quiz submission.
+
+Apply `supabase/migrations/20261207020000_web_proposed_requirements.sql` with a
+privileged connection **before** deploying this backend (Hibernate validates the
+schema). It preserves existing questions, adds choices 5/6 and nullable choices
+3/4, widens choice constraints, adds course categories and private read receipts.
+Do not push straight to main before coordinating that migration. The existing
+Vercel/Render/Supabase deployments are reused; no new deployment project is needed.
+
+Checks: `mvn test`, `npm run build` in frontend, `npx playwright test`.
+For an installed Chrome fallback: `$env:PLAYWRIGHT_CHANNEL='chrome'` before
+Playwright. `scripts/test-postgres.ps1` verifies migrations and PostgreSQL test
+contracts in an isolated local cluster when PostgreSQL binaries are installed.
