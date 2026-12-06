@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCsrfToken, request } from "./api.js";
+import { confirmUnsavedChanges } from "./useUnsavedChanges.js";
 import ModuleEditor from "./ModuleEditor.jsx";
 import QuizEditor from "./QuizEditor.jsx";
 import QuizAttempt from "./QuizAttempt.jsx";
@@ -171,11 +172,12 @@ export default function LearningContent({ courseId, role, csrf, onQuizProgressCh
 
   if (loading) return <p role="status">Loading lessons and quizzes…</p>;
   return <section className={`learning-content${role === "LEARNER" ? " learner-content" : ""}`} aria-busy={busy}>
+    {canEdit && <div className="content-toolbar"><div><strong>Course content</strong><p>{modules.length} {modules.length === 1 ? 'module' : 'modules'} · {quizzes.length} {quizzes.length === 1 ? 'quiz' : 'quizzes'}</p></div><a className="button button-secondary small-button" href={`#/teacher/courses/${courseId}/preview`}>Learner preview</a></div>}
     {error && <div><p className="alert alert-error" role="alert">{error}</p><button type="button" className="text-button" disabled={busy} onClick={() => perform(async () => {}, "Content refreshed.")}>Reload content</button></div>}
     {notice && <p className="alert alert-success" role="status">{notice}</p>}
     <div className="learning-block">
-      <div className="learning-block-heading"><h3>{role === "LEARNER" ? "Lessons" : "Modules"}</h3>{canEdit && <button type="button" className="text-button" disabled={busy} onClick={() => { setQuizDraft(null); startModuleDraft(); }}>+ Add module</button>}</div>
-      {modules.length === 0 && <p className="empty-inline">No lessons yet.</p>}
+      <div className="learning-block-heading"><h3>{role === "LEARNER" ? "Lessons" : "Modules"}</h3>{canEdit && <button type="button" className="text-button" disabled={busy} onClick={() => { if (!confirmUnsavedChanges()) return; setQuizDraft(null); startModuleDraft(); }}>+ Add module</button>}</div>
+      {modules.length === 0 && <div className="learning-empty"><span className="empty-icon" aria-hidden="true">+</span><strong>No lessons yet</strong><p>{canEdit ? 'Add a text lesson, a web or video link, or a PDF to begin your course.' : 'Your teacher has not added lessons yet.'}</p>{canEdit && !moduleDraft && <button type="button" className="button button-secondary small-button" onClick={() => { if (!confirmUnsavedChanges()) return; setQuizDraft(null); startModuleDraft(); }}>Add your first module</button>}</div>}
       <ol className="module-list">{modules.map((module, index) => <li key={module.id}>
         <details className="module-item learner-lesson" id={`module-${module.id}`} open={role === "TEACHER" ? true : undefined}>
           <summary id={`module-title-${module.id}`}>{module.title}{module.completed && !preview && <span className="status-pill">Completed</span>}</summary>
@@ -188,31 +190,31 @@ export default function LearningContent({ courseId, role, csrf, onQuizProgressCh
           {canEdit && <div className="editor-actions">
             <button type="button" className="text-button" disabled={busy || index === 0} aria-label={`Move ${module.title} up`} onClick={() => moveModule(index, -1)}>↑ Up</button>
             <button type="button" className="text-button" disabled={busy || index === modules.length - 1} aria-label={`Move ${module.title} down`} onClick={() => moveModule(index, 1)}>↓ Down</button>
-            <button type="button" className="text-button" disabled={busy} aria-label={`Edit ${module.title}`} onClick={() => { setQuizDraft(null); startModuleDraft(module); }}>Edit</button>
+            <button type="button" className="text-button" disabled={busy} aria-label={`Edit ${module.title}`} onClick={() => { if (!confirmUnsavedChanges()) return; setQuizDraft(null); startModuleDraft(module); }}>Edit</button>
             <button type="button" className="text-button danger-text" disabled={busy} aria-label={`Delete ${module.title}`} onClick={() => {
               if (window.confirm(`Delete ${module.title}? This also removes its completion records.`)) perform(() => mutate(`/api/modules/${module.id}`, { method: "DELETE" }), "Module deleted.");
             }}>Delete</button>
           </div>}
         </details>
       </li>)}</ol>
-      {canEdit && moduleDraft && <div ref={editor}><ModuleEditor {...{ moduleDraft, setModuleDraft, saveModule, busy }} /></div>}
+      {canEdit && moduleDraft && <div ref={editor}><ModuleEditor key={moduleDraft.id ?? "new"} {...{ moduleDraft, setModuleDraft, saveModule, busy }} /></div>}
     </div>
     <div className="learning-block">
-      <div className="learning-block-heading"><h3>Quizzes</h3>{canEdit && <button type="button" className="text-button" disabled={busy} onClick={() => { setModuleDraft(null); startQuizDraft(); }}>+ Create quiz</button>}</div>
-      {quizzes.length === 0 && <p className="empty-inline">No quizzes yet.</p>}
+      <div className="learning-block-heading"><h3>Quizzes</h3>{canEdit && <button type="button" className="text-button" disabled={busy} onClick={() => { if (!confirmUnsavedChanges()) return; setModuleDraft(null); startQuizDraft(); }}>+ Create quiz</button>}</div>
+      {quizzes.length === 0 && <div className="learning-empty"><span className="empty-icon" aria-hidden="true">?</span><strong>No quizzes yet</strong><p>{canEdit ? 'Create a quiz to check understanding. Results and correct answers appear after the deadline.' : 'Your teacher has not added a quiz yet.'}</p>{canEdit && !quizDraft && <button type="button" className="button button-secondary small-button" onClick={() => { if (!confirmUnsavedChanges()) return; setModuleDraft(null); startQuizDraft(); }}>Create your first quiz</button>}</div>}
       {quizzes.map(quiz => <article className="quiz-item" key={quiz.id}>
         <div><h4>{quiz.title}</h4><p className="quiz-meta">{quiz.questionCount} questions · Due {new Date(quiz.dueAt).toLocaleString()}</p>
           {!preview && role === "LEARNER" && <p className="quiz-meta">{statusLabel(quiz.status || (quiz.graded ? 'GRADED' : quiz.attempted ? 'IN_PROGRESS' : Date.now() >= new Date(quiz.dueAt).getTime() ? 'MISSED' : 'NOT_STARTED'))}</p>}
         </div>
         {canEdit ? <div className="course-actions">
-          <button type="button" className="text-button" disabled={busy} aria-label={`Edit ${quiz.title}`} onClick={() => { setModuleDraft(null); startQuizDraft(quiz); }}>Edit</button>
+          <button type="button" className="text-button" disabled={busy} aria-label={`Edit ${quiz.title}`} onClick={() => { if (!confirmUnsavedChanges()) return; setModuleDraft(null); startQuizDraft(quiz); }}>Edit</button>
           <button type="button" className="text-button danger-text" disabled={busy} aria-label={`Delete ${quiz.title}`} onClick={() => { if (window.confirm(`Delete ${quiz.title}?`)) deleteQuiz(quiz.id); }}>Delete</button>
         </div> : preview ? <button type="button" className="text-button" disabled={busy} onClick={() => perform(async () => { setPreviewQuiz(await request(`/api/quizzes/${quiz.id}`)); }, "Quiz preview opened.")}>Preview questions</button> : role === "LEARNER" && <div className="quiz-learner-actions">
           {quiz.graded && <strong>Score: {quiz.score}/{quiz.totalQuestions}</strong>}
           <button type="button" className="button button-secondary small-button" disabled={busy || Boolean(activeQuiz) || (!quiz.attempted && (archived || Date.now() >= new Date(quiz.dueAt).getTime()))} onClick={event => { trigger.current = event.currentTarget; setActiveQuiz(quiz); }}>{quiz.attempted ? "View attempt" : archived ? "Read only" : Date.now() >= new Date(quiz.dueAt).getTime() ? "Closed" : "Start quiz"}</button>
         </div>}
       </article>)}
-      {canEdit && quizDraft && <div ref={editor}><QuizEditor {...{ quizDraft, setQuizDraft, saveQuiz, updateQuestion, emptyQuestion, busy }} /></div>}
+      {canEdit && quizDraft && <div ref={editor}><QuizEditor key={quizDraft.id ?? "new"} {...{ quizDraft, setQuizDraft, saveQuiz, updateQuestion, emptyQuestion, busy }} /></div>}
       {activeQuiz && <QuizAttempt key={activeQuiz.id} quiz={activeQuiz} csrf={csrf} archived={archived} onProgress={() => { loadContent().catch(reason => setError(reason.message)); onQuizProgressChange?.(); }} onClose={() => { setActiveQuiz(null); requestAnimationFrame(() => trigger.current?.focus()); }} />}
       {previewQuiz && <section className="learning-form"><h4>{previewQuiz.title}</h4><p>Preview only. Learners answer these questions in their own attempt.</p>{previewQuiz.questions.map((question, index) => <fieldset className="attempt-question" disabled key={question.id ?? index}><legend>{index + 1}. {question.prompt}</legend>{question.choices.map((choice, i) => <label className="attempt-choice" key={i}><input type="radio" name={`preview-${index}`} />{choice}</label>)}</fieldset>)}<button type="button" className="text-button" onClick={() => setPreviewQuiz(null)}>Close preview</button></section>}
     </div>

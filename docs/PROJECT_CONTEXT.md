@@ -445,3 +445,30 @@ Checks: `mvn test`, `npm run build` in frontend, `npx playwright test`.
 For an installed Chrome fallback: `$env:PLAYWRIGHT_CHANNEL='chrome'` before
 Playwright. `scripts/test-postgres.ps1` verifies migrations and PostgreSQL test
 contracts in an isolated local cluster when PostgreSQL binaries are installed.
+
+
+## Web dark theme and editor polish (2026-12-07)
+
+`feat/web-dark-mode-polish` is a frontend-only refinement. Component surfaces,
+inputs, borders, text and action colors use shared CSS variables, with a dark
+palette derived from the supplied design and readable muted text/control borders.
+Display preferences expand inside the header flow. Teacher details use a sticky
+Save/Preview toolbar, a catalog-details card and a publishing/archive rail that
+stacks on narrow screens. The 150-character title limit and existing APIs remain.
+Publishing changes take effect on Save; archive/restore remain separate actions.
+Content counts come from the already-loaded modules/quizzes; empty-state buttons
+open existing editors. No duration, certificate, last-edited or aggregate
+completion metrics are invented. Existing reorder buttons and deadline grading
+rules remain unchanged. The requested landing text is retained exactly.
+
+CourseDetailsForm tracks a saved field snapshot, reports dirty/saving/failed/saved
+states, retains edits after failure, and only reports “All changes saved” after a
+successful server response. Course, module and quiz drafts register unsaved state
+through useUnsavedChanges. Internal links, hash-history changes, account-mode
+changes, sign-out, editor cancellation and page unload warn about unsaved edits.
+Native browser unload prompts are subject to the browser's interaction policy.
+Archive restrictions, ownership checks and session-expiry behavior are preserved.
+
+Validation uses the frontend build plus Playwright mocks for failed/retried saves,
+leave warnings, large text, both themes, narrow layouts, and existing learning
+flows. No backend migration or Android change is part of this refinement.
