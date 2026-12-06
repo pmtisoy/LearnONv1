@@ -23,11 +23,27 @@ public class QuizQuestion {
     @Column(nullable = false, length = 500)
     private String choice2;
 
-    @Column(nullable = false, length = 500)
+    @Column(length = 500)
     private String choice3;
 
-    @Column(nullable = false, length = 500)
+    @Column(length = 500)
     private String choice4;
+
+    @Column(length = 500)
+    private String choice5;
+
+    @Column(length = 500)
+    private String choice6;
+
+    public String getChoice5() { return choice5; }
+    public void setChoice5(String value) { choice5 = value; }
+    public String getChoice6() { return choice6; }
+    public void setChoice6(String value) { choice6 = value; }
+
+    public java.util.List<String> getChoices() {
+        return java.util.stream.Stream.of(choice1, choice2, choice3, choice4, choice5, choice6)
+                .filter(java.util.Objects::nonNull).toList();
+    }
 
     @Column(nullable = false)
     private int correctChoice;

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import QuizAnalytics from './QuizAnalytics.jsx';
 import { request } from './api.js';
 
 export const statusLabel = status => ({ NOT_STARTED: 'Not started', IN_PROGRESS: 'In progress', SUBMITTED: 'Submitted · awaiting grading', GRADED: 'Graded', MISSED: 'Missed' }[status] ?? 'Not started');
@@ -54,6 +55,7 @@ export default function CourseResults({ course, mutate, onChange }) {
       </table>
       {results.learners.length === 0 && <p className="empty-state">No learners enrolled yet. Add a learner below or publish the course for self-enrollment.</p>}
     </div>}
+    {results && <QuizAnalytics key={course.id} quizzes={results.quizzes} revision={revision} />}
     {!course.archived && <form className="add-learner-form" aria-label="Add learner" onSubmit={event => {
       event.preventDefault();
       const form = event.currentTarget;

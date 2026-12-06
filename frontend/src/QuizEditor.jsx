@@ -10,7 +10,7 @@ export default function QuizEditor({ quizDraft, setQuizDraft, saveQuiz, updateQu
     <label className="field" htmlFor={`${id}-due`}>Due date and time (your local time, required)
       <input id={`${id}-due`} name="dueAt" type="datetime-local" value={quizDraft.dueAt} onChange={event => setQuizDraft({ ...quizDraft, dueAt: event.target.value })} required disabled={busy} />
     </label>
-    <p className="quiz-meta">Enter four choices for each question and select its correct answer. All fields are required.</p>
+    <p className="quiz-meta">Populate two to six choices and select a populated correct answer. For True/False, enter just two choices. Blank choices are omitted when saved.</p>
     {quizDraft.questions.map((question, questionIndex) => <fieldset className="question-editor" key={questionIndex} disabled={busy}>
       <legend>Question {questionIndex + 1}</legend>
       <label className="field" htmlFor={`${id}-question-${questionIndex}`}>Question
@@ -21,8 +21,9 @@ export default function QuizEditor({ quizDraft, setQuizDraft, saveQuiz, updateQu
         <label htmlFor={`${id}-choice-${questionIndex}-${choiceIndex}`}>Choice {choiceIndex + 1}</label>
         <input id={`${id}-choice-${questionIndex}-${choiceIndex}`} name={`choice-${questionIndex}-${choiceIndex}`} value={choice} onChange={event => {
           const choices = [...question.choices]; choices[choiceIndex] = event.target.value; updateQuestion(questionIndex, { choices });
-        }} maxLength={500} required />
+        }} maxLength={500} />
       </div>)}
+      <button type="button" className="text-button" disabled={question.choices.length >= 6} onClick={() => updateQuestion(questionIndex, { choices: [...question.choices, ''] })}>+ Add another choice</button>
       {quizDraft.questions.length > 1 && <button type="button" className="text-button danger-text" onClick={() => setQuizDraft({ ...quizDraft, questions: quizDraft.questions.filter((_, index) => index !== questionIndex) })}>Remove question {questionIndex + 1}</button>}
     </fieldset>)}
     <button type="button" className="button button-secondary small-button" disabled={busy} onClick={() => setQuizDraft({ ...quizDraft, questions: [...quizDraft.questions, emptyQuestion()] })}>+ Add question</button>

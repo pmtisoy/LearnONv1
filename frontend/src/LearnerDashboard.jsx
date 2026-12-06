@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import LearningContent from "./LearningContent.jsx";
 
 export default function LearnerDashboard({
@@ -9,6 +9,12 @@ export default function LearnerDashboard({
   csrf,
   onQuizProgressChange,
 }) {
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
+  const [view, setView] = useState('all');
+  const allCourses = [...(dashboard?.courses ?? []), ...(dashboard?.enrollments ?? []).map(e => e.course)];
+  const categories = [...new Set(allCourses.map(c => c.category).filter(Boolean))].sort();
+  const matches = course => (!category || course.category === category) && `${course.title} ${course.description ?? ''} ${course.teacherName ?? ''} ${course.category ?? ''}`.toLowerCase().includes(search.toLowerCase().trim());
   const enrollments = dashboard?.enrollments ?? [];
   const enrolledCourseIds = new Set(enrollments.map((entry) => entry.course.id));
   const availableCourses = (dashboard?.courses ?? []).filter(
@@ -46,7 +52,13 @@ export default function LearnerDashboard({
 
   return (
     <div className="role-dashboard">
-      <section className="dashboard-section">
+      <div className="catalog-filters" role="search" aria-label="Find courses">
+        <label className="field">Search courses<input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Title, teacher or keyword" /></label>
+        <label className="field">Category<select value={category} onChange={e => setCategory(e.target.value)}><option value="">All categories</option>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
+        <label className="field">Show<select value={view} onChange={e => setView(e.target.value)}><option value="all">All courses</option><option value="enrolled">Enrolled</option><option value="available">Available to enroll</option></select></label>
+      </div>
+      {allCourses.length > 0 && !allCourses.some(matches) && <p className="empty-state">No courses match your filters.</p>}
+      {view !== "available" && <section className="dashboard-section">
         <div className="section-heading">
           <div>
             <h3>My courses <span className="count-pill">{enrollments.length}</span></h3>
@@ -56,7 +68,7 @@ export default function LearnerDashboard({
           <p className="empty-state">You haven’t enrolled in a course yet. Find a course below to get started.</p>
         ) : (
           <div className="learner-course-list">
-            {enrollments.map((enrollment) => (
+            {enrollments.filter(e => matches(e.course)).map((enrollment) => (
               <CourseLink
                 course={enrollment.course}
                 percentage={Math.round(progressByCourseId.get(enrollment.course.id)?.completionPercentage ?? 0)}
@@ -65,9 +77,9 @@ export default function LearnerDashboard({
             ))}
           </div>
         )}
-      </section>
+      </section>}
 
-      <section className="dashboard-section">
+      {view !== "enrolled" && <section className="dashboard-section">
         <div className="section-heading">
           <div>
             <h3>Explore courses</h3>
@@ -79,12 +91,12 @@ export default function LearnerDashboard({
           </p>
         ) : (
           <div className="learner-course-list">
-            {availableCourses.map((course) => (
+            {availableCourses.filter(matches).map((course) => (
               <CourseLink course={course} key={course.id} />
             ))}
           </div>
         )}
-      </section>
+      </section>}
     </div>
   );
 }
@@ -95,6 +107,7 @@ function CourseLink({ course, percentage }) {
       <div>
         <strong>{course.title}</strong>
         {course.archived && <span className="status-pill">Archived · Read only</span>}
+        {course.category && <span>{course.category}</span>}
         {course.teacherName && <span>{course.teacherName}</span>}
         {percentage !== undefined && <span>{percentage}% complete</span>}
       </div>
