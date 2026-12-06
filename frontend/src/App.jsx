@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { getCsrfToken, request, SESSION_EXPIRED_MESSAGE } from "./api.js";
+import { confirmUnsavedChanges, guardHashNavigation } from "./useUnsavedChanges.js";
 import LearnerDashboard from "./LearnerDashboard.jsx";
 import DisplayPreferences from "./DisplayPreferences.jsx";
 import NotificationsPanel from "./NotificationsPanel.jsx";
@@ -49,7 +50,8 @@ function App() {
   }, []);
 
   useEffect(() => {
-    function syncCourseRoute() {
+    function syncCourseRoute(event) {
+      if (!guardHashNavigation(event)) return;
       setSelectedCourseId(getCourseIdFromHash());
       window.scrollTo(0, 0);
       if (user?.role === "LEARNER") {
@@ -185,6 +187,7 @@ function App() {
   }
 
   async function changeAccountRole(role) {
+    if (!confirmUnsavedChanges()) return;
     await runDashboardAction(async (token) => {
       const updatedUser = await request("/api/auth/role", {
         method: "PUT",
@@ -266,6 +269,7 @@ function App() {
   }
 
   async function handleLogout() {
+    if (!confirmUnsavedChanges()) return;
     setSubmitting(true);
     setError("");
 

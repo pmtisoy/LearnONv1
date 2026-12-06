@@ -1,7 +1,10 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
+import useUnsavedChanges, { confirmUnsavedChanges } from './useUnsavedChanges.js';
 
 export default function QuizEditor({ quizDraft, setQuizDraft, saveQuiz, updateQuestion, emptyQuestion, busy }) {
   const id = useId();
+  const initial = useRef(JSON.stringify(quizDraft));
+  useUnsavedChanges(initial.current !== JSON.stringify(quizDraft));
   return <form aria-labelledby={`${id}-heading`} className="learning-form quiz-editor" onSubmit={saveQuiz}>
     <h4 id={`${id}-heading`}>{quizDraft.id ? 'Edit quiz' : 'Create quiz'}</h4>
     <label className="field" htmlFor={`${id}-title`}>Quiz title (required)
@@ -29,7 +32,7 @@ export default function QuizEditor({ quizDraft, setQuizDraft, saveQuiz, updateQu
     <button type="button" className="button button-secondary small-button" disabled={busy} onClick={() => setQuizDraft({ ...quizDraft, questions: [...quizDraft.questions, emptyQuestion()] })}>+ Add question</button>
     <div className="editor-actions">
       <button type="submit" className="button button-primary small-button" disabled={busy}>{busy ? 'Saving quiz…' : quizDraft.id ? 'Save quiz' : 'Create quiz'}</button>
-      <button type="button" className="button button-secondary small-button" disabled={busy} onClick={() => setQuizDraft(null)}>Cancel</button>
+      <button type="button" className="button button-secondary small-button" disabled={busy} onClick={() => { if (confirmUnsavedChanges()) setQuizDraft(null); }}>Cancel</button>
     </div>
   </form>;
 }

@@ -27,6 +27,7 @@ async function mockApi(page, role = 'LEARNER', archived = false) {
     else if (path === '/api/courses/1/modules/order') { const ordered = body.moduleIds.map(id => modules.find(m => m.id === id)); modules.splice(0, 2, ...ordered); data = modules; }
     else if (path === '/api/courses/1/modules') data = modules;
     else if (path === '/api/courses/1/quizzes') data = [quiz];
+    else if (path === '/api/courses/1' && req.method() === 'PUT') { Object.assign(course, body); data = course; }
     else if (path === '/api/courses/1/archive') { Object.assign(course, { archived: body.archived, published: false }); data = course; }
     else if (path === '/api/courses/1/results') data = { courseId: 1, quizzes: [quiz], learners: [{ ...user, userId: 2, ...progress(), quizResults: [{ quizId: 20, status: 'SUBMITTED', score: null, totalQuestions: 1 }] }] };
     else if (path === '/api/modules/10/completion') { modules[0].completed = body.completed; data = progress(); }
@@ -234,4 +235,136 @@ test('all four elapsed reminders display and can be marked read', async ({ page 
   for (const hours of [1, 6, 12, 24]) await expect(page.getByText(`Quiz: ${hours}-hour reminder`, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Mark all read' }).click();
   await expect(page.getByText('0 unread')).toBeVisible();
+});
+
+
+test('details save tracks dirty state, retains failed edits and confirms only successful writes', async ({ page }) => {
+  const { calls } = await mockApi(page, 'TEACHER');
+  let fail = true;
+  await page.route('**/api/courses/1', async route => {
+    if (fail) { fail = false; return route.fulfill({ status: 503, json: { message: 'Save temporarily unavailable.' } }); }
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await route.fallback();
+  });
+  await page.goto('/#/teacher/courses/1/details');
+  const title = page.getByLabel('Course title (required)');
+  await expect(page.getByText('All changes saved', { exact: true })).toHaveCount(0);
+  await expect(title).toHaveAttribute('maxlength', '150');
+  await title.fill('Updated course');
+  await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Save details', exact: true }).click();
+  await expect(page.getByText('Save failed. Your edits are still here.')).toBeVisible();
+  await expect(title).toHaveValue('Updated course');
+  await expect(page.getByText('All changes saved', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save details', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Saving…', exact: true })).toBeDisabled();
+  await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
+  expect(calls.filter(c => c.path === '/api/courses/1' && c.method === 'PUT')).toHaveLength(1);
+  await title.fill('Another unsaved edit');
+  await expect(page.getByText('All changes saved', { exact: true })).toHaveCount(0);
+});
+
+test('unsaved details are protected on internal links, history navigation and account changes', async ({ page }) => {
+  const { calls } = await mockApi(page, 'TEACHER');
+  await page.goto('/#/teacher/courses/1/content');
+  await page.getByRole('link', { name: 'Details', exact: true }).click();
+  await page.getByLabel('Course title (required)').fill('Keep this draft');
+  let dialogs = 0;
+  page.on('dialog', async dialog => { dialogs++; await dialog.dismiss(); });
+  await page.getByRole('link', { name: 'Content', exact: true }).click();
+  await expect(page.getByLabel('Course title (required)')).toHaveValue('Keep this draft');
+  await expect(page).toHaveURL(/details$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/details$/);
+  await expect(page.getByLabel('Course title (required)')).toHaveValue('Keep this draft');
+  await page.getByText('Account', { exact: true }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  expect(calls.some(c => c.path === '/api/auth/logout')).toBeFalsy();
+  expect(dialogs).toBe(3);
+});
+
+for (const theme of ['dark', 'light']) {
+  test(`${theme} teacher layout supports large text and narrow screens`, async ({ page }) => {
+    await page.addInitScript(value => { localStorage.setItem('learnon-theme', value); localStorage.setItem('learnon-text-size', 'larger'); }, theme);
+    await mockApi(page, 'TEACHER');
+    await page.goto('/#/teacher/courses/1/details');
+    await expect(page.getByLabel('Category (optional)')).toBeVisible();
+    await page.screenshot({ path: `../target/redesign-${theme}-desktop.png`, fullPage: true, animations: 'disabled' });
+    const toolbarStart = await page.locator('.editor-toolbar').boundingBox();
+    await page.evaluate(y => window.scrollTo(0, y + 20), toolbarStart.y);
+    const toolbarScrolled = await page.locator('.editor-toolbar').boundingBox();
+    expect(toolbarScrolled.y).toBeGreaterThanOrEqual(0);
+    expect(toolbarScrolled.y).toBeLessThanOrEqual(2);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+      await page.getByText('Display', { exact: true }).click();
+      const panel = await page.locator('.display-options').boundingBox();
+      const content = await page.locator('.auth-layout').boundingBox();
+      expect(panel.y + panel.height).toBeLessThanOrEqual(content.y + 1);
+      const account = await page.locator('.learner-account').boundingBox();
+      expect(account.y + account.height).toBeLessThanOrEqual(content.y + 1);
+      await page.getByText('Display', { exact: true }).click();
+    }
+    await page.screenshot({ path: `../target/redesign-${theme}-narrow.png`, fullPage: true, animations: 'disabled' });
+    if (theme === 'dark') {
+      await expect(page.getByLabel('Course title (required)')).toHaveCSS('background-color', 'rgb(14, 26, 19)');
+      await expect(page.getByLabel('Description', { exact: true })).toHaveCSS('background-color', 'rgb(14, 26, 19)');
+    }
+  });
+}
+
+test('empty states use actual counts and keep quiz feedback after the deadline', async ({ page }) => {
+  await mockApi(page, 'TEACHER');
+  await page.route('**/api/courses/1/modules', route => route.fulfill({ json: [] }));
+  await page.route('**/api/courses/1/quizzes', route => route.fulfill({ json: [] }));
+  await page.goto('/#/teacher/courses/1/content');
+  await expect(page.getByText('0 modules · 0 quizzes', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Results and correct answers appear after the deadline/)).toBeVisible();
+  await page.screenshot({ path: '../target/redesign-content-empty.png', fullPage: true, animations: 'disabled' });
+  await page.getByRole('button', { name: 'Add your first module' }).click();
+  await expect(page.getByLabel('Lesson title (required)')).toBeVisible();
+  await page.getByLabel('Lesson title (required)').fill('Unsaved lesson');
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.getByRole('link', { name: 'Results', exact: true }).click();
+  await expect(page.getByLabel('Lesson title (required)')).toHaveValue('Unsaved lesson');
+});
+
+
+test('dark sign-in keeps requested copy and docked display settings', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('learnon-theme', 'dark'));
+  await mockApi(page);
+  await page.route('**/api/auth/me', route => route.fulfill({ status: 401, json: {} }));
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Keep Going and Learn On!' })).toBeVisible();
+  await expect(page.getByText(/Even while offline, you can continue to access learning materials and progress through online courses/)).toBeVisible();
+  await expect(page.getByLabel('Email address')).toHaveCSS('background-color', 'rgb(14, 26, 19)');
+  await expect(page.getByLabel('Email address')).toHaveCSS('padding-left', '42px');
+  await page.getByText('Display', { exact: true }).click();
+  const panel = await page.locator('.display-options').boundingBox();
+  const layout = await page.locator('.auth-layout').boundingBox();
+  expect(panel.y + panel.height).toBeLessThanOrEqual(layout.y + 1);
+  await page.getByText('Display', { exact: true }).click();
+  await page.screenshot({ path: '../target/redesign-sign-in.png', fullPage: true, animations: 'disabled' });
+});
+
+
+test('a successful course creation opens content without a discard warning', async ({ page }) => {
+  const { course } = await mockApi(page, 'TEACHER');
+  await page.route('**/api/courses', async route => {
+    Object.assign(course, route.request().postDataJSON(), { id: 3 });
+    await route.fulfill({ json: course });
+  });
+  await page.route('**/api/courses/3/modules', route => route.fulfill({ json: [] }));
+  await page.route('**/api/courses/3/quizzes', route => route.fulfill({ json: [] }));
+  let dialogs = 0;
+  page.on('dialog', async dialog => { dialogs++; await dialog.dismiss(); });
+  await page.goto('/');
+  await page.getByRole('button', { name: '+ Add course' }).click();
+  await page.getByLabel('Course title (required)').fill('A new course');
+  await page.getByRole('button', { name: 'Create course', exact: true }).click();
+  await expect(page).toHaveURL(/courses\/3\/content$/);
+  await expect(page.getByRole('heading', { name: 'A new course', exact: true })).toBeVisible();
+  expect(dialogs).toBe(0);
 });
