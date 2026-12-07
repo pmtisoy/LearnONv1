@@ -477,9 +477,7 @@ p {
   transition: transform 150ms ease, background 150ms ease, box-shadow 150ms ease;
 }
 
-.button:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
+
 
 .button:disabled {
   cursor: wait;
@@ -493,10 +491,7 @@ p {
   box-shadow: 0 5px 12px rgb(43 103 76 / 16%);
 }
 
-.button-primary:hover:not(:disabled) {
-  background: var(--green-dark);
-  box-shadow: 0 7px 16px rgb(43 103 76 / 22%);
-}
+
 
 .button-primary span {
   font-size: 17px;
@@ -693,10 +688,7 @@ p {
   transition: border-color 150ms ease, background 150ms ease;
 }
 
-.learner-course-link:hover {
-  border-color: var(--line);
-  background: var(--surface);
-}
+
 
 .learner-course-link strong {
   overflow: hidden;
@@ -725,9 +717,7 @@ p {
   text-decoration: none;
 }
 
-.back-link:hover {
-  text-decoration: underline;
-}
+
 
 .learner-course-heading {
   padding-bottom: 17px;
@@ -1413,9 +1403,7 @@ p {
   background: var(--surface);
 }
 
-.button-secondary:hover:not(:disabled) {
-  background: var(--surface);
-}
+
 
 .button-secondary span {
   font-size: 15px;
@@ -1841,7 +1829,7 @@ p {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
   }
 }
 
@@ -1971,9 +1959,9 @@ body { background: var(--page-bg); color: var(--ink); }
 .field input::placeholder, .field textarea::placeholder { color: var(--text-faint); opacity: 1; }
 .field :is(input, textarea, select):focus { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 20%, transparent); }
 .button-primary, .brand-mark { background: var(--accent); color: var(--on-accent); }
-.button-primary:hover:not(:disabled) { background: var(--accent-hover); }
+
 .button-secondary { background: var(--surface); color: var(--ink); border: 1px solid var(--input-border); }
-.button-secondary:hover:not(:disabled) { background: var(--surface-alt); }
+
 .danger-text, .button-secondary.danger-text { color: var(--danger); }
 .alert-error { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); }
 .alert-success { background: var(--success-bg); color: var(--ink); border-color: var(--line); }

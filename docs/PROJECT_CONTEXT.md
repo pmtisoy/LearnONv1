@@ -472,3 +472,16 @@ Archive restrictions, ownership checks and session-expiry behavior are preserved
 Validation uses the frontend build plus Playwright mocks for failed/retried saves,
 leave warnings, large text, both themes, narrow layouts, and existing learning
 flows. No backend migration or Android change is part of this refinement.
+
+
+## Interface interaction polish (2026-12-07)
+
+`feat/emil-interface-polish` applies the installed Emil Kowalski design-engineering
+principles to shared controls. `design-polish.css` defines consistent primary,
+secondary, quiet and destructive action treatments, legible badges, and stable
+minimum widths for saving/submission actions. Hover colors are gated to fine
+pointers; controls no longer lift on hover. Pointer presses use a 160ms ease-out
+scale response, while keyboard focus and reduced-motion settings disable movement.
+Coarse-pointer controls use 44px targets. Native buttons, links and selects remain;
+no animation dependency, route, API, backend, database or Android change is added.
+The compact Light/Dark buttons and three text-size choices are preserved.

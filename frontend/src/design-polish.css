@@ -1,0 +1,127 @@
+/* Frequent learning actions stay immediate. Motion only confirms a pointer press. */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --press-duration: 160ms;
+  --control-radius: 10px;
+  --control-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+  --surface-raised: color-mix(in srgb, var(--surface) 96%, var(--ink));
+}
+
+.page-shell .button,
+.page-shell .text-button,
+.page-shell .icon-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 9px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  font-family: inherit;
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-decoration: none;
+  text-align: center;
+  transform: none;
+  transition: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.page-shell .small-button { min-height: 36px; padding: 8px 12px; }
+.page-shell .button-primary {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 85%, var(--on-accent));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), var(--control-shadow);
+}
+.page-shell .button-secondary {
+  color: var(--ink);
+  background: var(--surface-raised);
+  border-color: var(--line);
+  box-shadow: var(--control-shadow);
+}
+.page-shell .text-button,
+.page-shell .icon-button { color: var(--green-dark); background: transparent; box-shadow: none; }
+.page-shell .icon-button { width: 36px; min-width: 36px; height: 36px; padding: 6px; }
+.page-shell .danger-text { color: var(--danger); }
+.page-shell .button-secondary.danger-text {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--surface) 94%, var(--danger));
+}
+
+/* Prevent shorter saving labels from pulling neighboring actions sideways. */
+.editor-toolbar .button-primary,
+.attempt-form .button-primary { min-inline-size: 8.5rem; }
+
+.page-shell :is(button, .button):disabled,
+.page-shell .button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: .55;
+  transform: none;
+  box-shadow: none;
+}
+.page-shell :is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  transition: none;
+}
+.theme-buttons { gap: 2px; padding: 2px; background: var(--surface); }
+.theme-buttons button { border-radius: 6px; font-weight: 600; }
+.theme-buttons button:first-child,
+.theme-buttons button:last-child { border-radius: 6px; }
+.theme-buttons button:focus-visible { outline-offset: -2px; }
+.theme-buttons button[aria-pressed="true"]:focus-visible {
+  outline-color: var(--on-accent);
+}
+
+.course-navigation a { min-height: 40px; font-size: .875rem; font-weight: 600; }
+.course-navigation a[aria-current="page"] {
+  box-shadow: inset 0 0 0 1px var(--line), var(--control-shadow);
+}
+.page-shell .status-pill,
+.page-shell .count-pill {
+  min-height: 24px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  font-size: .75rem;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.editor-card { box-shadow: var(--control-shadow); }
+.editor-card h4,
+.section-heading h3 { letter-spacing: -.02em; }
+.editor-toolbar { box-shadow: 0 4px 12px rgb(0 0 0 / 5%); }
+.learner-account-panel { transform-origin: top right; }
+.learner-account summary,
+.notifications-panel summary { border-radius: 8px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .page-shell .button-primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .page-shell .button-secondary:hover:not(:disabled) { background: var(--surface-alt); border-color: var(--input-border); }
+  .page-shell :is(.text-button, .icon-button):hover:not(:disabled),
+  .theme-buttons button[aria-pressed="false"]:hover { background: var(--surface-alt); }
+  .page-shell .danger-text:hover:not(:disabled) { background: var(--danger-bg); }
+  .learner-course-link:hover { background: var(--surface-alt); border-color: var(--input-border); }
+  .back-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .course-navigation a:not([aria-current="page"]):hover { background: var(--surface-raised); color: var(--ink); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page-shell :is(.button, .text-button, .icon-button, .theme-buttons button):not(:focus-visible):not(:disabled) {
+    transition: transform var(--press-duration) var(--ease-out);
+  }
+  .page-shell :is(.button, .text-button, .icon-button, .theme-buttons button):active:not(:focus-visible):not(:disabled) {
+    transform: scale(.97);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-shell :is(.button, .text-button, .icon-button, .theme-buttons button) { transform: none; transition: none; }
+}
+@media (pointer: coarse) {
+  .page-shell :is(.button, .text-button, .icon-button, .theme-buttons button),
+  .display-preferences select { min-height: 44px; }
+  .page-shell .icon-button { min-width: 44px; }
+}
