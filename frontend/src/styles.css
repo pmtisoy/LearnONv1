@@ -1921,9 +1921,7 @@ p {
 }
 
 /* Web display preferences and proposed learning tools. */
-.display-preferences { position: relative; margin-left: auto; margin-right: 1.5rem; }
-.display-preferences summary, .notifications-panel summary { cursor: pointer; font-weight: 700; }
-.display-options { position: absolute; right: 0; top: 2rem; z-index: 20; min-width: 210px; padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px #17251e20; }
+.notifications-panel summary { cursor: pointer; font-weight: 700; }
 .notifications-panel { margin-bottom: 1.5rem; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .notification-list { padding: 0; list-style: none; max-height: 32rem; overflow-y: auto; }
 .notification-list li { padding: 1rem 0; border-top: 1px solid var(--line); display: grid; gap: .5rem; overflow-wrap: anywhere; }
@@ -1982,12 +1980,6 @@ body { background: var(--page-bg); color: var(--ink); }
 .mode-switch { background: var(--surface-alt); padding: 5px; border: 1px solid var(--line); border-radius: 12px; }
 .mode-switch button { min-height: 44px; color: var(--muted); }
 .mode-switch button.active { background: var(--surface); color: var(--ink); box-shadow: 0 2px 8px #0002; }
-.display-preferences { position: static; }
-.display-preferences summary { border: 1px solid var(--line); border-radius: 24px; padding: 8px 14px; min-height: 44px; color: var(--green-dark); }
-.display-options { position: static; min-width: 0; padding: 16px 0 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.topbar:has(.display-preferences[open]) { flex-wrap: wrap; height: auto; padding-block: 20px; gap: 16px; }
-.display-preferences[open] { order: 3; width: 100%; margin: 0; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-.display-preferences[open] summary { width: fit-content; }
 .learner-account { z-index: 30; }
 .course-navigation { width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 5px; background: var(--surface-alt); gap: 4px; }
 .course-navigation a { border: 0; border-radius: 8px; color: var(--muted); }
@@ -2018,7 +2010,7 @@ body { background: var(--page-bg); color: var(--ink); }
 .teacher-editor .module-text, .module-item summary { color: var(--ink); }
 .results-table th { background: var(--surface-alt); }
 @media (max-width: 900px) { .editor-grid { grid-template-columns: 1fr; } .editor-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .editor-rail, .display-options { grid-template-columns: 1fr; } .editor-card { padding: 16px; } .editor-toolbar { padding: 12px; } .editor-toolbar .editor-actions { width: 100%; } .editor-toolbar .button { flex: 1; min-width: 0; } .course-navigation { width: 100%; } .course-navigation a { flex: 1; justify-content: center; padding-inline: 8px; } }
+@media (max-width: 600px) { .editor-rail { grid-template-columns: 1fr; } .editor-card { padding: 16px; } .editor-toolbar { padding: 12px; } .editor-toolbar .editor-actions { width: 100%; } .editor-toolbar .button { flex: 1; min-width: 0; } .course-navigation { width: 100%; } .course-navigation a { flex: 1; justify-content: center; padding-inline: 8px; } }
 
 .auth-layout-dashboard { overflow: visible; }
 .auth-layout-dashboard > .form-panel { border-radius: inherit; }
@@ -2043,3 +2035,13 @@ body { background: var(--page-bg); color: var(--ink); }
 .auth-shell .mode-switch button { font-size: .875rem; }
 .auth-shell .field-hint, .auth-shell .terms-note { font-size: .75rem; }
 .auth-shell .form-intro { font-size: .95rem; }
+/* Compact, always-visible display controls. */
+.display-preferences { display: flex; align-items: center; gap: 8px; margin-left: auto; margin-right: 14px; flex-shrink: 0; }
+.theme-buttons { display: flex; border: 1px solid var(--input-border); border-radius: 8px; }
+.theme-buttons button { min-height: 36px; padding: 6px 10px; border: 0; background: var(--surface); color: var(--muted); font-size: .875rem; }
+.theme-buttons button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.display-preferences select { min-height: 36px; max-width: 110px; padding: 5px 7px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg); color: var(--ink); font: inherit; font-size: .875rem; }
+@media (max-width: 600px) { .display-preferences { gap: 6px; margin-right: 0; } .theme-buttons button { padding-inline: 8px; } }
+
+.theme-buttons button:first-child { border-radius: 7px 0 0 7px; }
+.theme-buttons button:last-child { border-radius: 0 7px 7px 0; }

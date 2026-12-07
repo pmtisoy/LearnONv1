@@ -452,7 +452,7 @@ contracts in an isolated local cluster when PostgreSQL binaries are installed.
 `feat/web-dark-mode-polish` is a frontend-only refinement. Component surfaces,
 inputs, borders, text and action colors use shared CSS variables, with a dark
 palette derived from the supplied design and readable muted text/control borders.
-Display preferences expand inside the header flow. Teacher details use a sticky
+Display preferences use compact Light/Dark buttons and a three-option text-size dropdown, always visible in the top bar. Saved preferences persist; a legacy System selection resolves once to the current OS theme. Teacher details use a sticky
 Save/Preview toolbar, a catalog-details card and a publishing/archive rail that
 stacks on narrow screens. The 150-character title limit and existing APIs remain.
 Publishing changes take effect on Save; archive/restore remain separate actions.

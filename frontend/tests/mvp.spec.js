@@ -184,10 +184,11 @@ test('archived learner content is read only', async ({ page }) => {
 test('display preferences persist and course search filters the catalog', async ({ page }) => {
   await mockApi(page);
   await page.goto('/');
-  await page.getByText('Display', { exact: true }).click();
-  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('dark');
+  await page.getByRole('button', { name: 'Dark', exact: true }).click();
   await page.getByRole('combobox', { name: 'Text size', exact: true }).selectOption('larger');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.getByRole('button', { name: 'Dark', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.display-preferences summary')).toHaveCount(0);
   await page.screenshot({ path: '../target/web-dark-desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: '../target/web-dark-narrow.png', fullPage: true });
@@ -299,13 +300,11 @@ for (const theme of ['dark', 'light']) {
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
-      await page.getByText('Display', { exact: true }).click();
-      const panel = await page.locator('.display-options').boundingBox();
+      const panel = await page.locator('.display-preferences').boundingBox();
       const content = await page.locator('.auth-layout').boundingBox();
       expect(panel.y + panel.height).toBeLessThanOrEqual(content.y + 1);
       const account = await page.locator('.learner-account').boundingBox();
       expect(account.y + account.height).toBeLessThanOrEqual(content.y + 1);
-      await page.getByText('Display', { exact: true }).click();
     }
     await page.screenshot({ path: `../target/redesign-${theme}-narrow.png`, fullPage: true, animations: 'disabled' });
     if (theme === 'dark') {
@@ -332,7 +331,7 @@ test('empty states use actual counts and keep quiz feedback after the deadline',
 });
 
 
-test('dark sign-in keeps requested copy and docked display settings', async ({ page }) => {
+test('dark sign-in keeps requested copy and compact display settings', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('learnon-theme', 'dark'));
   await mockApi(page);
   await page.route('**/api/auth/me', route => route.fulfill({ status: 401, json: {} }));
@@ -341,11 +340,9 @@ test('dark sign-in keeps requested copy and docked display settings', async ({ p
   await expect(page.getByText(/Even while offline, you can continue to access learning materials and progress through online courses/)).toBeVisible();
   await expect(page.getByLabel('Email address')).toHaveCSS('background-color', 'rgb(14, 26, 19)');
   await expect(page.getByLabel('Email address')).toHaveCSS('padding-left', '42px');
-  await page.getByText('Display', { exact: true }).click();
-  const panel = await page.locator('.display-options').boundingBox();
+  const panel = await page.locator('.display-preferences').boundingBox();
   const layout = await page.locator('.auth-layout').boundingBox();
   expect(panel.y + panel.height).toBeLessThanOrEqual(layout.y + 1);
-  await page.getByText('Display', { exact: true }).click();
   await page.screenshot({ path: '../target/redesign-sign-in.png', fullPage: true, animations: 'disabled' });
 });
 
