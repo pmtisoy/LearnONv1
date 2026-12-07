@@ -365,3 +365,64 @@ test('a successful course creation opens content without a discard warning', asy
   await expect(page.getByRole('heading', { name: 'A new course', exact: true })).toBeVisible();
   expect(dialogs).toBe(0);
 });
+
+
+test('pointer presses respond without hover lift and keyboard activation stays immediate', async ({ page }) => {
+  await mockApi(page, 'TEACHER');
+  await page.goto('/#/teacher/courses/1/details');
+  const save = page.getByRole('button', { name: 'Save details', exact: true });
+  await save.hover();
+  await expect(save).toHaveCSS('transform', 'none');
+  const box = await save.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect.poll(() => save.evaluate(el => getComputedStyle(el).transform)).not.toBe('none');
+  await page.mouse.up();
+  await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
+  await save.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(save).toBeFocused();
+  await page.keyboard.down('Space');
+  await expect(save).toHaveCSS('transition-duration', '0s');
+  await expect(save).toHaveCSS('transform', 'none');
+  await page.keyboard.up('Space');
+});
+
+test('reduced motion removes press movement and saving keeps action width stable', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockApi(page, 'TEACHER');
+  let finishSave;
+  const pendingSave = new Promise(resolve => { finishSave = resolve; });
+  await page.route('**/api/courses/1', async route => { await pendingSave; await route.fallback(); });
+  await page.goto('/#/teacher/courses/1/details');
+  const save = page.getByRole('button', { name: 'Save details', exact: true });
+  const before = await save.boundingBox();
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.mouse.down();
+  await expect(save).toHaveCSS('transform', 'none');
+  await expect(save).toHaveCSS('transition-duration', '0s');
+  await page.mouse.up();
+  const saving = page.getByRole('button', { name: 'Saving…', exact: true });
+  await expect(saving).toBeDisabled();
+  const during = await saving.boundingBox();
+  expect(Math.abs(before.width - during.width)).toBeLessThan(1);
+  finishSave();
+  await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
+});
+
+test('touch controls have usable targets without hover movement', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, baseURL: 'http://127.0.0.1:5185' });
+  const page = await context.newPage();
+  await mockApi(page, 'TEACHER');
+  await page.goto('/#/teacher/courses/1/details');
+  const dark = page.getByRole('button', { name: 'Dark', exact: true });
+  await dark.tap();
+  await expect(dark).toHaveAttribute('aria-pressed', 'true');
+  await expect(dark).toHaveCSS('transform', 'none');
+  expect((await dark.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await expect(dark).toHaveCSS('transform', 'none');
+  await page.screenshot({ path: '../target/emil-touch.png', fullPage: true, animations: 'disabled' });
+  await context.close();
+});
